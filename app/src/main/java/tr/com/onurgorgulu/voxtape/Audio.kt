@@ -9,14 +9,17 @@ import kotlin.math.sqrt
 /** Hazır kayıt modları. Kullanıcı kHz/bit hızı ile uğraşmaz. */
 enum class Mode(
     private val trLabel: String, private val enLabel: String, private val trInfo: String, private val enInfo: String,
-    val sampleRate: Int, val bitrate: Int, val gain: Float, val skipSilence: Boolean,
+    /** Uzaktaki sesi en çok bu kadar yükseltir (dB); 0 ise sese hiç dokunulmaz. */
+    val bitrate: Int, val boostDb: Float, val skipSilence: Boolean,
 ) {
-    NOT("Sesli not", "Voice note", "Yakın konuşma, küçük dosya", "Close speech, small file", 44100, 64_000, 1f, false),
-    TOPLANTI("Toplantı", "Meeting", "Masadaki herkes için biraz güçlendirilmiş ses", "Slightly boosted to catch everyone at the table", 44100, 96_000, 1.6f, false),
-    DERS("Ders", "Lecture", "Uzaktaki konuşmacı için güçlü ses", "Strong boost for a distant speaker", 44100, 96_000, 2.5f, false),
-    GECE("Gece", "Night", "Sessizliği atlar, yalnızca sesleri saklar", "Skips silence, keeps only the sounds", 44100, 64_000, 2.5f, true),
-    MUZIK("Müzik", "Music", "En yüksek kalite, sese dokunulmaz", "Highest quality, sound left untouched", 48000, 192_000, 1f, false);
+    NOT("Sesli not", "Voice note", "Yakın konuşma, doğal ses", "Close speech, natural sound", 128_000, 24f, false),
+    TOPLANTI("Toplantı", "Meeting", "Masadaki herkesin sesini dengeler", "Balances everyone at the table", 128_000, 30f, false),
+    DERS("Ders", "Lecture", "Uzaktaki konuşmacıyı yükseltir", "Brings up a distant speaker", 128_000, 34f, false),
+    GECE("Gece", "Night", "Sessizliği atlar, yalnızca sesleri saklar", "Skips silence, keeps only the sounds", 96_000, 28f, true),
+    MUZIK("Müzik", "Music", "En yüksek kalite, sese dokunulmaz", "Highest quality, sound left untouched", 192_000, 0f, false);
 
+    /** Telefonların kendi hızı; başka hızda sistem araya dönüştürücü koyar. */
+    val sampleRate get() = 48000
     val label get() = t(trLabel, enLabel)
     val info get() = t(trInfo, enInfo)
 
@@ -27,16 +30,67 @@ const val SILENT_DB = -90f
 
 fun toDb(v: Float): Float = if (v <= 0.00003f) SILENT_DB else 20f * log10(v)
 
-/** Kazanç uygular; tavana yaklaşan sesi sertçe kesmek yerine yumuşatır. */
-fun applyGain(buf: ShortArray, n: Int, gain: Float) {
-    if (gain == 1f) return
-    val knee = 0.8f
-    for (i in 0 until n) {
-        val x = buf[i] / 32768f * gain
-        val a = abs(x)
-        val y = if (a <= knee) a else knee + (1 - knee) * (1 - exp(-(a - knee) / (1 - knee)))
-        buf[i] = ((if (x < 0) -y else y) * 32767f).toInt().toShort()
+/**
+ * Konuşmayı doğal duyulacak düzeye getirir. Kazanç yalnızca konuşma varken ve yavaş değişir;
+ * aralarda sabit kalır, böylece nefes alma ve metalik titreme etkisi olmaz.
+ */
+class Leveler(rate: Int, private val boostDb: Float) {
+    var gainDb = minOf(boostDb, 15f); private set
+    private var noise = -60f
+    private var speech = Float.NaN
+    private var last = dbToGain(gainDb)
+    private val step = 1024f / rate // hızlar saniyeye göre
+    // 75 Hz altını keser: masa titreşimi ve uğultu
+    private val b0: Double; private val a1: Double; private val a2: Double
+    private var x1 = 0.0; private var x2 = 0.0; private var y1 = 0.0; private var y2 = 0.0
+    private var f = FloatArray(1024)
+
+    init {
+        val w = 2 * Math.PI * 75 / rate; val c = kotlin.math.cos(w); val al = kotlin.math.sin(w) / 1.41421356
+        b0 = (1 + c) / 2 / (1 + al); a1 = -2 * c / (1 + al); a2 = (1 - al) / (1 + al)
     }
+
+    fun process(b: ShortArray) {
+        val n = b.size
+        if (n == 0) return
+        if (f.size < n) f = FloatArray(n)
+        var e = 0.0; var pk = 0f
+        for (i in 0 until n) {
+            val x = b[i] / 32768.0
+            val y = b0 * (x - 2 * x1 + x2) - a1 * y1 - a2 * y2
+            x2 = x1; x1 = x; y2 = y1; y1 = y
+            f[i] = y.toFloat(); e += y * y; pk = max(pk, abs(f[i]))
+        }
+        val db = toDb(sqrt(e / n).toFloat())
+        val dt = step * n / 1024f
+        noise = (if (db < noise) noise + (db - noise) * .2f else minOf(db, noise + 1.2f * dt)).coerceAtLeast(-85f)
+        if (db > noise + 10 && db > -66) {
+            speech = if (speech.isNaN()) db else speech + (db - speech) * minOf(1f, dt * 2.5f)
+            // Arka plan hışırtısını duyulur düzeye çıkarma
+            val top = minOf(boostDb, -38f - noise).coerceAtLeast(0f)
+            val want = (-19f - speech).coerceIn(-6f, top)
+            gainDb += (want - gainDb).coerceIn(-18f * dt, 4f * dt)
+        }
+        if (pk > 0f) gainDb = minOf(gainDb, toDb(.92f / pk))
+        val g = dbToGain(gainDb)
+        val ramp = if (g < last) minOf(n, 256) else n
+        for (i in 0 until n) {
+            val k = if (i < ramp) last + (g - last) * i / ramp else g
+            b[i] = (softLimit(f[i] * k) * 32767f).toInt().toShort()
+        }
+        last = g
+    }
+}
+
+fun dbToGain(db: Float) = Math.pow(10.0, db / 20.0).toFloat()
+
+/** Tavana yaklaşan sesi sertçe kesmek yerine yumuşatır. */
+fun softLimit(x: Float): Float {
+    val knee = 0.85f
+    val a = abs(x)
+    if (a <= knee) return x
+    val y = knee + (1 - knee) * (1 - exp(-(a - knee) / (1 - knee)))
+    return if (x < 0) -y else y
 }
 
 fun rms(buf: ShortArray, n: Int): Float {

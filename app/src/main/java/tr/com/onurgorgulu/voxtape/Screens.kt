@@ -552,6 +552,7 @@ fun SettingsScreen(app: App, idle: Boolean) {
     val ctx = LocalContext.current
     val theme by app.prefs.theme.collectAsStateWithLifecycle()
     val keep by app.prefs.keepScreen.collectAsStateWithLifecycle()
+    val clean by app.prefs.clean.collectAsStateWithLifecycle()
     val skip by app.prefs.skipAlways.collectAsStateWithLifecycle()
     val upd by app.updater.state.collectAsStateWithLifecycle()
     val pm = remember { ctx.getSystemService(PowerManager::class.java) }
@@ -583,6 +584,7 @@ fun SettingsScreen(app: App, idle: Boolean) {
             }
         }
         Panel(t("Kayıt", "Recording")) {
+            Toggle(t("Gürültüyü azalt", "Reduce noise"), t("Telefonun kendi gürültü temizliğini kullanır. Sesi metalikleştirebilir.", "Uses the phone’s own noise reduction. It can make voices sound metallic."), clean, app.prefs::setClean)
             Toggle(t("Sessizliği atla", "Skip silence"), t("Her modda sessiz bölümler kaydedilmez. Gece modunda hep açıktır.", "Leaves out silent parts in every mode. Always on in Night mode."), skip, app.prefs::setSkip)
             Toggle(t("Ekranı açık tut", "Keep screen on"), t("Kayıt sürerken ekran kapanmaz, pil daha çok harcanır.", "The screen stays on while recording and uses more battery."), keep, app.prefs::setKeepScreen)
         }

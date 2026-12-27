@@ -167,13 +167,26 @@ class RecorderService : Service() {
     private class OutOfSpace : Exception()
 
     @SuppressLint("MissingPermission")
-    private fun openMic(rate: Int): AudioRecord {
+    private fun openMic(rate: Int, mode: Mode): AudioRecord {
+        // MIC kaynağında üretici gürültü temizliği uygular ve ses metalikleşebilir. VOICE_RECOGNITION'da Android
+        // gürültü temizleme ve otomatik kazancın kapalı olmasını şart koşar. Düzeyi Leveler ayarlar.
+        val raw = getSystemService(AudioManager::class.java).getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+        val first = when {
+            (application as App).prefs.clean.value && mode != Mode.MUZIK -> MediaRecorder.AudioSource.MIC
+            mode == Mode.MUZIK && raw -> MediaRecorder.AudioSource.UNPROCESSED
+            else -> MediaRecorder.AudioSource.VOICE_RECOGNITION
+        }
+        return try { openMic(rate, first) } catch (e: Exception) { if (first == MediaRecorder.AudioSource.MIC) throw e; openMic(rate, MediaRecorder.AudioSource.MIC) }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openMic(rate: Int, source: Int): AudioRecord {
         val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val r = AudioRecord(
-            MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
+            source, rate, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, max(min * 2, rate * 2)
         )
-        check(r.state == AudioRecord.STATE_INITIALIZED) { "mikrofon" }
+        if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); error("mikrofon") }
         r.registerAudioRecordingCallback(Executors.newSingleThreadExecutor { Thread(it).apply { isDaemon = true } },
             object : AudioManager.AudioRecordingCallback() {
                 override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
@@ -182,7 +195,7 @@ class RecorderService : Service() {
                 }
             })
         r.startRecording()
-        check(r.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "mikrofon" }
+        if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) { r.release(); error("mikrofon") }
         return r
     }
 
@@ -231,8 +244,9 @@ class RecorderService : Service() {
         }
 
         try {
-            mic = openMic(rate)
+            mic = openMic(rate, mode)
             val gate = if (skip) SilenceGate(rate) else null
+            val leveler = if (mode.boostDb > 0) Leveler(rate, mode.boostDb) else null
             val buf = ShortArray(1024)
             val perPeak = rate * Recorder.PEAK_MS / 1000
             var peakAcc = 0f; var peakN = 0
@@ -247,14 +261,14 @@ class RecorderService : Service() {
                     out.fd.sync()
                     synchronized(lock) { while (paused && running) lock.wait() }
                     if (!running) break
-                    mic = openMic(rate)
+                    mic = openMic(rate, mode)
                 }
                 val n = mic!!.read(buf, 0, buf.size)
                 if (n <= 0) {
                     if (++failures > 3) error("okuma $n")
                     mic.release(); mic = null
                     Thread.sleep(200)
-                    mic = openMic(rate)
+                    mic = openMic(rate, mode)
                     continue
                 }
                 failures = 0
@@ -262,11 +276,11 @@ class RecorderService : Service() {
                 if (silenced) continue
                 val now = System.currentTimeMillis()
                 if (peak(buf, n) > 0.985f) clipUntil = now + 1200
-                applyGain(buf, n, mode.gain)
-                val level = toDb(rms(buf, n))
+                val level = minOf(0f, toDb(rms(buf, n)) + (leveler?.gainDb ?: 0f))
                 slow += (level - slow) * 0.012f
                 val chunk = buf.copyOf(n)
                 for (c in gate?.process(chunk) ?: listOf(chunk)) {
+                    leveler?.process(c)
                     feed(c)
                     var o = 0
                     while (o < c.size) {

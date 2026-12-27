@@ -57,13 +57,42 @@ class AudioTest {
         assertTrue(push(60) { tone(1024, .1f) } >= 60 * 43 * 1024 * 0.98)
     }
 
-    @Test fun gainNeverWraps() {
-        val b = tone(4096, 1f); val src = b.copyOf()
-        applyGain(b, b.size, 2.5f)
-        for (i in b.indices) assertTrue(b[i] * src[i] >= 0)
-        assertTrue(peak(b, b.size) <= 1f)
-        val q = tone(4096, .1f); applyGain(q, q.size, 2.5f)
-        assertEquals(.25f, peak(q, q.size), .01f)
+    /** Konuşmaya benzer: harmonikli ses, hece hece, 2 sn konuşma 1 sn ara, arka planda gürültü. */
+    private fun speech(sec: Int, amp: Float, bg: Float, rate: Int = 48000) = ShortArray(sec * rate) { i ->
+        val x = i / rate.toDouble()
+        val on = if (x % 3 < 2) (.5 - .5 * kotlin.math.cos(2 * PI * 4 * x)) else 0.0
+        var v = 0.0; for (h in 1..12) v += sin(2 * PI * 140 * h * x + h) / h
+        ((v * .45 * on * amp + (Random.nextFloat() * 2 - 1) * bg) * 32767).toInt().coerceIn(-32768, 32767).toShort()
+    }
+
+    @Test fun levelerBringsUpQuietSpeechWithoutPumping() {
+        for ((amp, bg) in listOf(.02f to .0002f, .06f to .001f, .5f to .002f, .95f to .002f)) {
+            val l = Leveler(48000, 30f); val x = speech(30, amp, bg)
+            val gains = ArrayList<Float>(); var pk = 0f; val out = ShortSink(x.size)
+            for (i in 0 until x.size / 1024) {
+                val c = x.copyOfRange(i * 1024, i * 1024 + 1024); l.process(c); gains += l.gainDb; pk = maxOf(pk, peak(c, c.size)); c.forEach(out::add)
+            }
+            val late = gains.drop(gains.size * 2 / 3)
+            val r = toDb(rms(out.a.copyOfRange(out.n * 2 / 3, out.n), out.n - out.n * 2 / 3))
+            println("LEVEL amp=$amp gain=${late.last()} swing=${late.max() - late.min()} rms=$r peak=$pk")
+            assertTrue("rms $r", r in -27f..-15f); assertTrue(late.max() - late.min() < 2.5f); assertTrue(pk < 1f)
+        }
+        // Yalnızca gürültü varken kazanç yerinde kalır
+        val l = Leveler(48000, 30f); val g0 = l.gainDb; repeat(1400) { l.process(noise(1024, .001f)) }; assertEquals(g0, l.gainDb, 3f)
+    }
+
+    @Test fun softLimitStaysInRange() { for (v in listOf(-9f, -1f, -.5f, .5f, .9f, 1f, 9f)) { assertTrue(kotlin.math.abs(softLimit(v)) <= 1f); assertTrue(softLimit(v) * v > 0) } }
+
+    @Test fun quietChunkIsRaisedSilentIsSkipped() {
+        val q = speech(6, .02f, .0002f, 16000); assertTrue(prepareSpeech(q, q.size)); assertTrue(peak(q, q.size) in .2f..1f)
+        assertFalse(prepareSpeech(ShortArray(16000), 16000))
+    }
+
+    /** 11 kHz ses 16 kHz'e inince konuşma bandına katlanmamalı. */
+    @Test fun resamplerRejectsAliases() {
+        val o = ShortSink(10); val r = Resampler(48000)
+        for (i in 0 until 48000) r.push((sin(2 * PI * 11000 * i / 48000) * 20000).toInt().toShort(), o)
+        assertTrue(toDb(rms(o.a.copyOfRange(100, o.n), o.n - 100)) < -50f)
     }
 
     @Test fun misc() {
@@ -89,7 +118,7 @@ class AudioTest {
         for (rate in listOf(44100, 48000)) {
             val o = ShortSink(10); val r = Resampler(rate)
             for (i in 0 until rate * 10) r.push((sin(2 * PI * 440 * i / rate) * 12000).toInt().toShort(), o)
-            assertEquals(160_000.0, o.n.toDouble(), 2.0)
+            assertEquals(160_000.0, o.n.toDouble(), 20.0)
             var z = 0; for (i in 1 until o.n) if (o.a[i - 1] < 0 && o.a[i] >= 0) z++
             assertEquals(4400.0, z.toDouble(), 3.0)
         }

@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "tr": "Yepyeni tasarım, üç renk seçeneği ve yeni simge. Kayıtları Türkçe ve İngilizce metne çevirme (Android 13 ve üzeri).",
-  "en": "All-new design, three colour themes and a new icon. Turn recordings into Turkish or English text (Android 13 and up).",
+  "version": "1.2.1",
+  "tr": "Daha doğal ses kaydı ve metne çevirme düzeltmesi.",
+  "en": "More natural recordings and a transcription fix.",
   "apk": "Voxtape.apk"
 }

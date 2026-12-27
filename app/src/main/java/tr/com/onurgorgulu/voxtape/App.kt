@@ -63,6 +63,9 @@ class Prefs(c: Context) {
     fun setTheme(v: String) { theme.value = v; p.edit().putString("tema", v).apply() }
     fun setMode(v: Mode) { mode.value = v; p.edit().putString("mod", v.name).apply() }
     fun setKeepScreen(v: Boolean) { keepScreen.value = v; p.edit().putBoolean("ekran", v).apply() }
+    /** Telefonun kendi gürültü temizliği; bazı telefonlarda sesi metalikleştirir, bu yüzden kapalı gelir. */
+    val clean = MutableStateFlow(p.getBoolean("temizle", false))
+    fun setClean(v: Boolean) { clean.value = v; p.edit().putBoolean("temizle", v).apply() }
     fun setSkip(v: Boolean) { skipAlways.value = v; p.edit().putBoolean("sessizlik", v).apply() }
 }
 
@@ -71,6 +74,7 @@ data class PlayState(val id: Long = -1, val playing: Boolean = false, val posMs:
 class Player(private val c: Context) {
     val state = MutableStateFlow(PlayState())
     private var mp: MediaPlayer? = null
+    private var changed = false
     private val h = Handler(Looper.getMainLooper())
     private val am = c.getSystemService(AudioManager::class.java)
     private val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -88,6 +92,7 @@ class Player(private val c: Context) {
         if (state.value.id == r.id && mp != null) return
         close()
         try {
+            changed = false
             mp = MediaPlayer().apply {
                 setAudioAttributes(attrs)
                 setWakeMode(c, PowerManager.PARTIAL_WAKE_LOCK)
@@ -109,7 +114,9 @@ class Player(private val c: Context) {
         if (am.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
         if (state.value.posMs >= state.value.durMs - 60) m.seekTo(0)
         m.start()
-        m.playbackParams = m.playbackParams.setSpeed(state.value.speed)
+        // Normal hızda hız ayarına hiç dokunma: bazı telefonlar sesi boşuna yeniden işler
+        val v = state.value.speed
+        if (v != 1f || changed) { m.playbackParams = m.playbackParams.setSpeed(v); changed = true }
         state.update { it.copy(playing = true) }
         h.removeCallbacks(tick); h.post(tick)
     }
@@ -129,7 +136,7 @@ class Player(private val c: Context) {
     fun speed(v: Float) {
         state.update { it.copy(speed = v) }
         // Dururken hız vermek çalmayı başlatır; bu yüzden yalnızca çalarken uygula
-        if (state.value.playing) mp?.let { it.playbackParams = it.playbackParams.setSpeed(v) }
+        if (state.value.playing) mp?.let { it.playbackParams = it.playbackParams.setSpeed(v); changed = true }
     }
 
     fun close() {
