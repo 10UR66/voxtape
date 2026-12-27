@@ -253,6 +253,7 @@ class RecorderService : Service() {
             val wave = ArrayDeque<Float>()
             var slow = -35f
             var clipUntil = 0L
+            var base = Long.MIN_VALUE
             var lastUi = 0L; var lastSync = 0L; var failures = 0
 
             while (running) {
@@ -280,6 +281,10 @@ class RecorderService : Service() {
                 slow += (level - slow) * 0.012f
                 val chunk = buf.copyOf(n)
                 for (c in gate?.process(chunk) ?: listOf(chunk)) {
+                    val at = written * 1000 / rate
+                    val b = now - at
+                    // İlk anda ve her duraklamadan sonra gerçek saati not et
+                    if (base == Long.MIN_VALUE || b - base > 1500) { base = b; runCatching { s.clock.appendText("$at|$now\n") } }
                     leveler?.process(c)
                     feed(c)
                     var o = 0

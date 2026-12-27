@@ -126,4 +126,19 @@ class AudioTest {
         val c = cutPoint(a, a.size); assertTrue("$c", c in 16000 * 17 until 16000 * 17 + 6400)
         assertTrue(cutPoint(noise(8000, .1f), 8000) in 1..8000)
     }
+
+    @Test fun documentRows() {
+        Lang.turkish = true
+        val lines = (0 until 30).map { Marker(it * 10_000L, "Cümle $it bitti & <tamam>.") }
+        val p = paragraphs(lines, listOf(Marker(101_000, "İşaret 1"), Marker(205_000, "Ödeme günü")))
+        assertEquals(lines.joinToString(" ") { it.label }, p.joinToString(" ") { it.second })
+        assertEquals(listOf(100_000L to "Önemli", 200_000L to "Ödeme günü"), p.filter { it.third != null }.map { it.first to it.third })
+        assertTrue(p.size in 6..15)
+        val noon = 1_798_000_000_000L
+        val r = Recording(1, "", "Deneme * kaydı", noon, 300_000, 0, "NOT", null, false, 0, ByteArray(0), emptyList(), Transcript(-1, lines), null, listOf(Marker(0, "$noon"), Marker(60_000, "${noon + 660_000}")))
+        assertEquals(noon + 30_000, r.wall(30_000)); assertEquals(noon + 661_000, r.wall(61_000)) // 10 dk duraklatma saate yansır
+        val d = textDoc(r, "tr"); assertTrue(d.rows.all { it.clock != null }); assertTrue(textDoc(r.copy(clock = emptyList()), "tr").rows.all { it.clock == null })
+        assertTrue(messageText(d, true).startsWith("*Deneme  kaydı*"))
+        File("build/deneme.docx").outputStream().use { writeDocx(d, it) }
+    }
 }

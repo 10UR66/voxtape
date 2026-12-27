@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -63,7 +64,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -148,7 +154,7 @@ fun HomeScreen(app: App, rec: RecState, recs: List<Recording>, onRecord: () -> U
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > maxHeight
         val free = maxHeight - WindowInsets.safeDrawing.asPaddingValues().let { it.calculateTopPadding() + it.calculateBottomPadding() }
-        val shown = recs.filter { it.trashedAt == 0L }.take(((free - 470.dp) / 68.dp).toInt().coerceIn(0, 3))
+        val shown = emptyList<Recording>() // ana ekran sade: kayıtlar yalnızca Kayıtlar sayfasında
 
         val controls = @Composable { m: Modifier ->
             Row(m.fillMaxWidth().padding(horizontal = 36.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -420,6 +426,66 @@ private fun RecordingMenu(app: App, r: Recording, folders: List<String>, onTrash
     }
 }
 
+@Composable
+fun ShareScreen(r: Recording, lang: String, onBack: () -> Unit) {
+    val d = LocalSkin.current
+    val c = LocalContext.current
+    val clip = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val doc = remember(r, lang, Lang.turkish) { textDoc(r, lang) }
+    var kind by rememberSaveable { mutableStateOf(DocKind.PDF) }
+    var said by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val page by produceState<android.graphics.Bitmap?>(null, doc) { value = withContext(Dispatchers.IO) { runCatching { firstPage(makeFile(c, doc, DocKind.PDF), 1000) }.getOrNull() } }
+    fun go(to: String) {
+        if (busy) return
+        busy = true; said = null
+        scope.launch {
+            try {
+                val f = if (kind == DocKind.MESAJ) null else withContext(Dispatchers.IO) { makeFile(c, doc, kind) }
+                when {
+                    to != "kaydet" -> sendDoc(c, doc, kind, f, to)
+                    f == null -> { clip.setText(AnnotatedString(messageText(doc, false))); said = t("Metin kopyalandı.", "Text copied.") }
+                    else -> { withContext(Dispatchers.IO) { saveDoc(c, f, kind) }; said = t("İndirilenler içindeki Voxtape klasörüne kaydedildi.", "Saved to the Voxtape folder in Downloads.") }
+                }
+            } catch (e: Exception) { said = t("Belge hazırlanamadı. Telefonda boş yer olduğundan emin olup tekrar deneyin.", "The document could not be created. Check free space and try again.") }
+            busy = false
+        }
+    }
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+        Header(t("Metni paylaş", "Share text"), onBack)
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 36.dp, vertical = 8.dp), Alignment.TopCenter) {
+            val box = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Color.White)
+            if (kind == DocKind.MESAJ) Text(messageText(doc, false), box.verticalScroll(rememberScrollState()).padding(18.dp), style = MaterialTheme.typography.bodyMedium, color = Color(0xFF1B2233))
+            else Box(box.verticalScroll(rememberScrollState())) {
+                page?.let { Image(it.asImageBitmap(), t("Belgenin ilk sayfası", "First page of the document"), Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
+            Pill("PDF", kind == DocKind.PDF, Modifier.weight(1f)) { kind = DocKind.PDF; said = null }
+            Pill("Word", kind == DocKind.WORD, Modifier.weight(1f)) { kind = DocKind.WORD; said = null }
+            Pill(t("Mesaj", "Message"), kind == DocKind.MESAJ, Modifier.weight(1f)) { kind = DocKind.MESAJ; said = null }
+        }
+        Text(
+            said ?: when (kind) {
+                DocKind.PDF -> t("Her telefonda aynı görünür. WhatsApp ve e-posta için en uygunu.", "Looks the same on every phone. Best for WhatsApp and email.")
+                DocKind.WORD -> t("Karşı taraf üzerinde düzeltme yapabilir.", "The other person can edit it.")
+                DocKind.MESAJ -> t("Dosya olmadan, doğrudan yazı olarak gider.", "Sent as plain text, without a file.")
+            }, Modifier.fillMaxWidth().padding(horizontal = 24.dp).heightIn(min = 40.dp), style = MaterialTheme.typography.bodySmall, color = if (said != null) d.accent else d.muted, textAlign = TextAlign.Center
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(Brush.verticalGradient(listOf(d.sheetTop, d.sheet))).navigationBarsPadding().padding(start = 10.dp, end = 10.dp, bottom = 16.dp),
+            Arrangement.SpaceEvenly
+        ) {
+            Named("WhatsApp") { GlassButton(Icons.AutoMirrored.Rounded.Chat, "WhatsApp", { go("whatsapp") }, size = 60.dp, enabled = !busy) }
+            Named(t("E-posta", "Email")) { GlassButton(Icons.Rounded.Mail, t("E-posta", "Email"), { go("posta") }, size = 60.dp, enabled = !busy) }
+            Named(t("Diğer", "More")) { GlassButton(Icons.Rounded.Share, t("Diğer", "More"), { go("diger") }, size = 60.dp, enabled = !busy) }
+            if (kind == DocKind.MESAJ) Named(t("Kopyala", "Copy")) { GlassButton(Icons.Rounded.ContentCopy, t("Kopyala", "Copy"), { go("kaydet") }, size = 60.dp, enabled = !busy) }
+            else Named(t("Kaydet", "Save")) { GlassButton(Icons.Rounded.Download, t("Kaydet", "Save"), { go("kaydet") }, size = 60.dp, enabled = !busy) }
+        }
+    }
+}
+
 private fun share(c: Context, r: Recording) {
     val i = Intent(Intent.ACTION_SEND).setType("audio/mp4").putExtra(Intent.EXTRA_STREAM, Uri.parse(r.uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     c.startActivity(Intent.createChooser(i, r.title))
@@ -452,6 +518,12 @@ fun PlayerScreen(app: App, r: Recording, onBack: () -> Unit) {
     LaunchedEffect(r.id) { app.player.open(r) }
     val dur = p.durMs.coerceAtLeast(1)
     val text = if (tab == "isaret") null else r.text(tab)
+    var sharing by rememberSaveable(r.id) { mutableStateOf(false) }
+    if (sharing && text != null && text.lines.isNotEmpty()) {
+        BackHandler { sharing = false }
+        ShareScreen(r, tab) { sharing = false }
+        return
+    }
     fun saveMarks(m: List<Marker>) { app.scope.launch { app.store.setMarkers(r.id, m) } }
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
@@ -485,7 +557,10 @@ fun PlayerScreen(app: App, r: Recording, onBack: () -> Unit) {
                 )
                 if (w?.running == true) OutlinedButton({ app.transcriber.cancel() }, Modifier.padding(top = 18.dp)) { Text(t("Durdur", "Stop")) }
                 else Button({ app.transcriber.start(r, tab) }, Modifier.padding(top = 18.dp).heightIn(min = 50.dp), enabled = !p.error) { Text(if (tab == "tr") t("Türkçe metne çevir", "Transcribe in Turkish") else t("İngilizce metne çevir", "Transcribe in English")) }
-            } else {
+            } else Column {
+                if (w?.running != true) Button({ app.player.pause(); sharing = true }, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp).heightIn(min = 52.dp)) {
+                    Icon(Icons.Rounded.Share, null, Modifier.size(20.dp)); Text(t("Metni paylaş", "Share text"), Modifier.padding(start = 9.dp), fontSize = 16.sp)
+                }
                 val now = text.lines.indexOfLast { it.ms <= p.posMs + 50 }
                 val ls = rememberLazyListState()
                 LaunchedEffect(now, p.playing) { if (p.playing && now >= 0) ls.animateScrollToItem(now, -120) }
