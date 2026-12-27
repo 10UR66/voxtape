@@ -1,4 +1,4 @@
-package tr.com.onurgorgulu.ogkayit
+package tr.com.onurgorgulu.voxtape
 
 import android.Manifest
 import android.content.Intent
@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
 
     private fun handle(i: Intent?) {
-        if (i?.action == "tr.com.onurgorgulu.ogkayit.RECORD") { i.action = Intent.ACTION_MAIN; record() }
+        if (i?.action == "tr.com.onurgorgulu.voxtape.RECORD") { i.action = Intent.ACTION_MAIN; record() }
     }
 
     private fun record() {

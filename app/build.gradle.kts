@@ -13,14 +13,14 @@ val ks = Properties().apply {
 }
 
 android {
-    namespace = "tr.com.onurgorgulu.ogkayit"
+    namespace = "tr.com.onurgorgulu.voxtape"
     compileSdk = 36
     defaultConfig {
-        applicationId = "tr.com.onurgorgulu.ogkayit"
+        applicationId = "tr.com.onurgorgulu.voxtape"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
     signingConfigs {
         if (ks.isNotEmpty()) create("release") {

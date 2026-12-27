@@ -1,4 +1,4 @@
-package tr.com.onurgorgulu.ogkayit
+package tr.com.onurgorgulu.voxtape
 
 import kotlin.math.abs
 import kotlin.math.exp
@@ -8,14 +8,17 @@ import kotlin.math.sqrt
 
 /** Hazır kayıt modları. Kullanıcı kHz/bit hızı ile uğraşmaz. */
 enum class Mode(
-    val label: String, val info: String,
+    private val trLabel: String, private val enLabel: String, private val trInfo: String, private val enInfo: String,
     val sampleRate: Int, val bitrate: Int, val gain: Float, val skipSilence: Boolean,
 ) {
-    NOT("Sesli not", "Yakın konuşma, küçük dosya", 44100, 64_000, 1f, false),
-    TOPLANTI("Toplantı", "Masadaki herkes için biraz güçlendirilmiş ses", 44100, 96_000, 1.6f, false),
-    DERS("Ders", "Uzaktaki konuşmacı için güçlü ses", 44100, 96_000, 2.5f, false),
-    GECE("Gece", "Sessizliği atlar, yalnızca sesleri saklar", 44100, 64_000, 2.5f, true),
-    MUZIK("Müzik", "En yüksek kalite, sese dokunulmaz", 48000, 192_000, 1f, false);
+    NOT("Sesli not", "Voice note", "Yakın konuşma, küçük dosya", "Close speech, small file", 44100, 64_000, 1f, false),
+    TOPLANTI("Toplantı", "Meeting", "Masadaki herkes için biraz güçlendirilmiş ses", "Slightly boosted to catch everyone at the table", 44100, 96_000, 1.6f, false),
+    DERS("Ders", "Lecture", "Uzaktaki konuşmacı için güçlü ses", "Strong boost for a distant speaker", 44100, 96_000, 2.5f, false),
+    GECE("Gece", "Night", "Sessizliği atlar, yalnızca sesleri saklar", "Skips silence, keeps only the sounds", 44100, 64_000, 2.5f, true),
+    MUZIK("Müzik", "Music", "En yüksek kalite, sese dokunulmaz", "Highest quality, sound left untouched", 48000, 192_000, 1f, false);
+
+    val label get() = t(trLabel, enLabel)
+    val info get() = t(trInfo, enInfo)
 
     companion object { fun of(name: String?) = entries.firstOrNull { it.name == name } ?: NOT }
 }

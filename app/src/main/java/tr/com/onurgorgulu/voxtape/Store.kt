@@ -1,4 +1,4 @@
-package tr.com.onurgorgulu.ogkayit
+package tr.com.onurgorgulu.voxtape
 
 import android.content.ContentValues
 import android.content.Context
@@ -35,7 +35,7 @@ fun decodeMarkers(s: String) = s.lines().mapNotNull { l ->
 }
 
 val TR: Locale = Locale.forLanguageTag("tr-TR")
-fun defaultTitle(mode: Mode, at: Long) = "${mode.label} ${SimpleDateFormat("d MMM HH.mm", TR).format(Date(at))}"
+fun defaultTitle(mode: Mode, at: Long) = "${mode.label} ${SimpleDateFormat("d MMM HH.mm", Lang.locale).format(Date(at))}"
 
 private class Db(c: Context) : SQLiteOpenHelper(c, "kayitlar.db", null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
@@ -95,7 +95,7 @@ class Store(private val app: Context) {
     }
 
     /**
-     * Oturumu M4A yapıp telefonun ortak "Recordings/OG Kayıt" klasörüne koyar.
+     * Oturumu M4A yapıp telefonun ortak "Recordings/Voxtape" klasörüne koyar.
      * Geçici dosya ancak her şey başarıyla bitince silinir.
      * @return yeni kaydın kimliği; saklanacak ses yoksa null.
      */
@@ -105,7 +105,7 @@ class Store(private val app: Context) {
             if (it.moveToFirst()) { s.dir.deleteRecursively(); return it.getLong(0) }
         }
         if (!s.audio.exists() || s.audio.length() < 50) { s.dir.deleteRecursively(); return null }
-        val title = defaultTitle(s.mode, s.created) + if (recovered) " (kurtarıldı)" else ""
+        val title = defaultTitle(s.mode, s.created) + if (recovered) t(" (kurtarıldı)", " (recovered)") else ""
         val root = if (Build.VERSION.SDK_INT >= 31) Environment.DIRECTORY_RECORDINGS else Environment.DIRECTORY_MUSIC
         val cr = app.contentResolver
         if (s.pending.exists()) runCatching { cr.delete(Uri.parse(s.pending.readText()), null, null) }
@@ -114,7 +114,7 @@ class Store(private val app: Context) {
             ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName(title))
                 put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "$root/OG Kayıt")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$root/Voxtape")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
         ) ?: error("Dosya oluşturulamadı")

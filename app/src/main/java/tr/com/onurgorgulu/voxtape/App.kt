@@ -1,4 +1,4 @@
-package tr.com.onurgorgulu.ogkayit
+package tr.com.onurgorgulu.voxtape
 
 import android.app.Application
 import android.content.Context
@@ -32,7 +32,7 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        store = Store(this); prefs = Prefs(this); player = Player(this); updater = Updater(this)
+        prefs = Prefs(this); store = Store(this); player = Player(this); updater = Updater(this)
         // Liste, yeni bir kayıt başlayamadan alınır; böylece süren kayda dokunulmaz
         val left = store.leftovers()
         scope.launch {
@@ -41,14 +41,20 @@ class App : Application() {
             var saved = 0; var failed = 0
             for (s in left) if (s.id != Recorder.activeSession)
                 runCatching { if (store.finish(s, recovered = true) != null) saved++ }.onFailure { failed++ }
-            if (saved > 0) Recorder.event.value = RecEvent.Message("Yarım kalan $saved kayıt kurtarıldı.")
-            else if (failed > 0) Recorder.event.value = RecEvent.Message("Yarım kalan bir kayıt henüz kurtarılamadı. Telefonda yer açıp uygulamayı yeniden açın.")
+            if (saved > 0) Recorder.event.value = RecEvent.Message(t("Yarım kalan $saved kayıt kurtarıldı.", "Recovered $saved interrupted recording(s)."))
+            else if (failed > 0) Recorder.event.value = RecEvent.Message(t("Yarım kalan bir kayıt henüz kurtarılamadı. Telefonda yer açıp uygulamayı yeniden açın.", "An interrupted recording could not be recovered yet. Free up some space and reopen the app."))
         }
     }
 }
 
 class Prefs(c: Context) {
     private val p = c.getSharedPreferences("ayarlar", Context.MODE_PRIVATE)
+    init {
+        // Dil bir kez belirlenir ve saklanır; yurt dışına çıkınca kendiliğinden değişmez
+        if (!p.contains("dil")) p.edit().putString("dil", if (Lang.detect(c)) "tr" else "en").apply()
+        Lang.turkish = p.getString("dil", "tr") == "tr"
+    }
+    fun setTurkish(v: Boolean) { Lang.turkish = v; p.edit().putString("dil", if (v) "tr" else "en").apply() }
     val theme = MutableStateFlow(p.getString("tema", "koyu")!!)
     val mode = MutableStateFlow(Mode.of(p.getString("mod", null)))
     val keepScreen = MutableStateFlow(p.getBoolean("ekran", false))
@@ -174,10 +180,10 @@ class Updater(private val c: Context) {
                     if (url != null && isNewer(tag, BuildConfig.VERSION_NAME))
                         UpdateState.Available(tag.removePrefix("v"), j.optString("body"), url) else UpdateState.Latest
                 }
-                else -> if (quiet) UpdateState.Unknown else UpdateState.Failed("Sunucu yanıt vermedi. Biraz sonra tekrar deneyin.")
+                else -> if (quiet) UpdateState.Unknown else UpdateState.Failed(t("Sunucu yanıt vermedi. Biraz sonra tekrar deneyin.", "The server did not respond. Try again in a while."))
             }
         } catch (e: Exception) {
-            if (quiet) UpdateState.Unknown else UpdateState.Failed("Bağlantı kurulamadı. İnternetinizi kontrol edin.")
+            if (quiet) UpdateState.Unknown else UpdateState.Failed(t("Bağlantı kurulamadı. İnternetinizi kontrol edin.", "Could not connect. Check your internet connection."))
         }
     }
 
@@ -185,7 +191,7 @@ class Updater(private val c: Context) {
         state.value = UpdateState.Downloading(0)
         try {
             val dir = File(c.cacheDir, "update").apply { deleteRecursively(); mkdirs() }
-            val f = File(dir, "og-kayit.apk")
+            val f = File(dir, "voxtape.apk")
             val con = URL(u.url).openConnection() as HttpURLConnection
             con.connectTimeout = 15_000; con.readTimeout = 30_000
             val total = con.contentLengthLong
@@ -201,7 +207,7 @@ class Updater(private val c: Context) {
             check(total <= 0 || done == total)
             state.value = UpdateState.Ready(f)
         } catch (e: Exception) {
-            state.value = UpdateState.Failed("İndirme yarıda kaldı. Tekrar deneyin.")
+            state.value = UpdateState.Failed(t("İndirme yarıda kaldı. Tekrar deneyin.", "The download was interrupted. Try again."))
         }
     }
 
@@ -209,5 +215,5 @@ class Updater(private val c: Context) {
         .setDataAndType(FileProvider.getUriForFile(c, "${c.packageName}.files", f), "application/vnd.android.package-archive")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    companion object { const val REPO = "10UR66/og-kayit" }
+    companion object { const val REPO = "10UR66/voxtape" }
 }

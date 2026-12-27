@@ -1,4 +1,4 @@
-package tr.com.onurgorgulu.ogkayit
+package tr.com.onurgorgulu.voxtape
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -63,7 +63,7 @@ fun VuMeter(db: Float, clipping: Boolean, lit: Boolean, modifier: Modifier = Mod
     val light by animateFloatAsState(if (lit) 1f else 0.35f, spring(stiffness = Spring.StiffnessLow), label = "isik")
     val tm = rememberTextMeasurer()
     val d = LocalDeck.current
-    Canvas(modifier.semantics { contentDescription = if (!lit) "Ses seviyesi göstergesi" else "Ses seviyesi ${db.toInt()} desibel" }) {
+    Canvas(modifier.semantics { contentDescription = if (!lit) t("Ses seviyesi göstergesi", "Level meter") else t("Ses seviyesi ${db.toInt()} desibel", "Level ${db.toInt()} decibels") }) {
         val r = 18.dp.toPx()
         val bezel = 9.dp.toPx()
         // Metal çerçeve
@@ -106,12 +106,12 @@ fun VuMeter(db: Float, clipping: Boolean, lit: Boolean, modifier: Modifier = Mod
                     drawText(l, topLeft = Offset(o.x - l.size.width / 2, o.y - l.size.height / 2))
                 }
             }
-            fun word(t: String, p: Float, c: Color) {
-                val l = tm.measure(t, TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = c))
+            fun word(s: String, p: Float, c: Color) {
+                val l = tm.measure(s, TextStyle(fontFamily = Barlow, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = c))
                 val o = at(p, .84f)
                 drawText(l, topLeft = Offset(o.x - l.size.width / 2, o.y - l.size.height / 2))
             }
-            word("Kısık", .17f, Ink); word("İyi", .5f, Ink); word("Yüksek", .87f, InkRed)
+            word(t("Kısık", "Low"), .17f, Ink); word(t("İyi", "Good"), .5f, Ink); word(t("Yüksek", "High"), .87f, InkRed)
             // İbre ve yere düşen gölgesi
             val tip = at(pos, 1.07f)
             val sh = Offset(5.dp.toPx(), 4.dp.toPx())
@@ -180,7 +180,7 @@ fun SeekWave(peaks: ByteArray, progress: Float, markers: List<Float>, onSeek: (F
     val seek by rememberUpdatedState(onSeek)
     Canvas(
         modifier
-            .semantics { contentDescription = "Dalga formu, konum yüzde ${(progress * 100).toInt()}" }
+            .semantics { contentDescription = t("Dalga formu, konum yüzde ${(progress * 100).toInt()}", "Waveform, position ${(progress * 100).toInt()} percent") }
             .pointerInput(Unit) { val p = 14.dp.toPx(); detectTapGestures { seek(((it.x - p) / (size.width - 2 * p)).coerceIn(0f, 1f)) } }
             .pointerInput(Unit) {
                 val p = 14.dp.toPx()

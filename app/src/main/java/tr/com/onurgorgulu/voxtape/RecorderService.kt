@@ -1,4 +1,4 @@
-package tr.com.onurgorgulu.ogkayit
+package tr.com.onurgorgulu.voxtape
 
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -97,14 +97,14 @@ class RecorderService : Service() {
         try {
             startForeground(1, notification(Status.RECORDING), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } catch (e: Exception) {
-            Recorder.event.value = RecEvent.Message("Kayıt başlatılamadı. Mikrofon iznini kontrol edin.")
+            Recorder.event.value = RecEvent.Message(t("Kayıt başlatılamadı. Mikrofon iznini kontrol edin.", "Recording could not start. Check the microphone permission."))
             if (!running) stopSelf()
             return
         }
         if (running || worker != null) return
         running = true; paused = false; silenced = false
         wake = (getSystemService(POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ogkayit:kayit").apply { acquire() }
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "voxtape:kayit").apply { acquire() }
         Recorder.state.value = RecState(Status.RECORDING, mode)
         val s = store.newSession(mode)
         session = s
@@ -115,7 +115,7 @@ class RecorderService : Service() {
     private fun mark() {
         val s = session ?: return
         val st = Recorder.state.value
-        val m = Marker(st.elapsedMs, "İşaret ${st.markers.size + 1}")
+        val m = Marker(st.elapsedMs, t("İşaret ${st.markers.size + 1}", "Marker ${st.markers.size + 1}"))
         runCatching { s.marks.appendText((if (st.markers.isEmpty()) "" else "\n") + encodeMarkers(listOf(m))) }
         Recorder.state.update { it.copy(markers = it.markers + m) }
     }
@@ -130,9 +130,9 @@ class RecorderService : Service() {
         try {
             capture(s, mode, skip)
         } catch (e: OutOfSpace) {
-            problem = "Telefonda yer kalmadığı için kayıt durduruldu. O ana kadarki bölüm saklandı."
+            problem = t("Telefonda yer kalmadığı için kayıt durduruldu. O ana kadarki bölüm saklandı.", "Recording stopped because the phone is full. Everything up to that point is saved.")
         } catch (e: Exception) {
-            problem = "Mikrofon durdu. O ana kadarki bölüm saklandı."
+            problem = t("Mikrofon durdu. O ana kadarki bölüm saklandı.", "The microphone stopped. Everything up to that point is saved.")
         }
         running = false
         Recorder.state.update { it.copy(status = Status.SAVING, levelDb = SILENT_DB) }
@@ -140,12 +140,12 @@ class RecorderService : Service() {
         try {
             val id = store.finish(s)
             Recorder.event.value = when {
-                id == null -> RecEvent.Message("Ses alınamadı, kayıt oluşturulmadı.")
+                id == null -> RecEvent.Message(t("Ses alınamadı, kayıt oluşturulmadı.", "No sound was captured, so nothing was saved."))
                 problem != null -> RecEvent.Message(problem)
                 else -> RecEvent.Saved(id)
             }
         } catch (e: Exception) {
-            Recorder.event.value = RecEvent.Message("Kayıt dosyaya çevrilemedi. Ses güvende; uygulama yeniden açılınca tekrar denenecek.")
+            Recorder.event.value = RecEvent.Message(t("Kayıt dosyaya çevrilemedi. Ses güvende; uygulama yeniden açılınca tekrar denenecek.", "The file could not be created. Your audio is safe; the app will try again next time it opens."))
         }
         Recorder.activeSession = null
         wake?.let { if (it.isHeld) it.release() }
@@ -319,7 +319,7 @@ class RecorderService : Service() {
 
     private fun notification(st: Status): Notification {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("kayit", "Süren kayıt", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("kayit", t("Süren kayıt", "Active recording"), NotificationManager.IMPORTANCE_LOW))
         fun act(a: String, code: Int) = PendingIntent.getService(this, code, Recorder.intent(this, a), PendingIntent.FLAG_IMMUTABLE)
         val b = NotificationCompat.Builder(this, "kayit")
             .setSmallIcon(R.drawable.ic_mic).setOngoing(true).setOnlyAlertOnce(true)
@@ -329,11 +329,11 @@ class RecorderService : Service() {
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         val ms = Recorder.state.value.elapsedMs
         when (st) {
-            Status.PAUSED -> b.setContentTitle("Kayıt duraklatıldı").setContentText(formatTime(ms)).setShowWhen(false)
-                .addAction(0, "Devam et", act("resume", 1)).addAction(0, "Bitir", act("stop", 3))
-            Status.SAVING -> b.setContentTitle("Kayıt saklanıyor").setProgress(0, 0, true)
-            else -> b.setContentTitle("Kayıt sürüyor").setUsesChronometer(true).setWhen(System.currentTimeMillis() - ms)
-                .addAction(0, "Duraklat", act("pause", 2)).addAction(0, "İşaretle", act("mark", 4)).addAction(0, "Bitir", act("stop", 3))
+            Status.PAUSED -> b.setContentTitle(t("Kayıt duraklatıldı", "Recording paused")).setContentText(formatTime(ms)).setShowWhen(false)
+                .addAction(0, t("Devam et", "Resume"), act("resume", 1)).addAction(0, t("Bitir", "Finish"), act("stop", 3))
+            Status.SAVING -> b.setContentTitle(t("Kayıt saklanıyor", "Saving recording")).setProgress(0, 0, true)
+            else -> b.setContentTitle(t("Kayıt sürüyor", "Recording")).setUsesChronometer(true).setWhen(System.currentTimeMillis() - ms)
+                .addAction(0, t("Duraklat", "Pause"), act("pause", 2)).addAction(0, t("İşaretle", "Mark"), act("mark", 4)).addAction(0, t("Bitir", "Finish"), act("stop", 3))
         }
         return b.build()
     }

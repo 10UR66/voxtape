@@ -1,4 +1,4 @@
-package tr.com.onurgorgulu.ogkayit
+package tr.com.onurgorgulu.voxtape
 
 import org.junit.Assert.*
 import org.junit.Test
@@ -73,5 +73,10 @@ class AudioTest {
         assertEquals(m, decodeMarkers(encodeMarkers(m)))
         val d = downsample(ByteArray(1000) { if (it == 777) 200.toByte() else 1 }, 100)
         assertEquals(100, d.size); assertEquals(200, d[77].toInt() and 0xFF)
+    }
+
+    @Test fun language() {
+        assertTrue(Lang.isTurkey("tr", "de", "DE")); assertTrue(Lang.isTurkey("", "", "TR")); assertTrue(Lang.isTurkey(null, "TR", "US"))
+        assertFalse(Lang.isTurkey("de", "tr", "TR")); assertFalse(Lang.isTurkey("", "us", "TR")); assertFalse(Lang.isTurkey("", "", ""))
     }
 }
