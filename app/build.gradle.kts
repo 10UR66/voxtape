@@ -21,6 +21,7 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "1.1.0"
+        buildConfigField("String", "UPDATE_URL", "\"https://raw.githubusercontent.com/10UR66/voxtape/main/ota/\"")
     }
     signingConfigs {
         if (ks.isNotEmpty()) create("release") {
@@ -31,6 +32,8 @@ android {
         }
     }
     buildTypes {
+        // Guncelleme denemesi: adb reverse ile bilgisayardaki klasorden okur
+        debug { buildConfigField("String", "UPDATE_URL", "\"http://127.0.0.1:8000/\"") }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

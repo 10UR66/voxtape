@@ -159,7 +159,7 @@ fun isNewer(remote: String, local: String): Boolean {
     return false
 }
 
-/** Güncellemeleri GitHub sürümlerinden alır. Farklı imzalı bir APK'yı Android zaten kurmaz. */
+/** Güncellemeleri deponun ota klasöründen alır. Farklı imzalı bir APK'yı Android zaten kurmaz. */
 class Updater(private val c: Context) {
     val state = MutableStateFlow<UpdateState>(UpdateState.Unknown)
 
@@ -167,21 +167,15 @@ class Updater(private val c: Context) {
         if (state.value is UpdateState.Downloading || state.value is UpdateState.Ready) return
         state.value = UpdateState.Checking
         state.value = try {
-            val con = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
-            con.connectTimeout = 10_000; con.readTimeout = 10_000
-            when (con.responseCode) {
-                404 -> UpdateState.Latest
-                200 -> {
-                    val j = JSONObject(con.inputStream.bufferedReader().use { it.readText() })
-                    val assets = j.getJSONArray("assets")
-                    val url = (0 until assets.length()).map { assets.getJSONObject(it) }
-                        .firstOrNull { it.getString("name").endsWith(".apk") }?.getString("browser_download_url")
-                    val tag = j.getString("tag_name")
-                    if (url != null && isNewer(tag, BuildConfig.VERSION_NAME))
-                        UpdateState.Available(tag.removePrefix("v"), j.optString("body"), url) else UpdateState.Latest
-                }
-                else -> if (quiet) UpdateState.Unknown else UpdateState.Failed(t("Sunucu yanıt vermedi. Biraz sonra tekrar deneyin.", "The server did not respond. Try again in a while."))
-            }
+            val con = URL(BASE + "version.json?t=" + System.currentTimeMillis()).openConnection() as HttpURLConnection
+            con.connectTimeout = 10_000; con.readTimeout = 10_000; con.useCaches = false
+            if (con.responseCode == 200) {
+                val j = JSONObject(con.inputStream.bufferedReader().use { it.readText() })
+                val v = j.getString("version")
+                if (isNewer(v, BuildConfig.VERSION_NAME))
+                    UpdateState.Available(v, j.optString(if (Lang.turkish) "tr" else "en"), BASE + j.getString("apk")) else UpdateState.Latest
+            } else if (quiet) UpdateState.Unknown
+            else UpdateState.Failed(t("Sunucu yanıt vermedi. Biraz sonra tekrar deneyin.", "The server did not respond. Try again in a while."))
         } catch (e: Exception) {
             if (quiet) UpdateState.Unknown else UpdateState.Failed(t("Bağlantı kurulamadı. İnternetinizi kontrol edin.", "Could not connect. Check your internet connection."))
         }
@@ -194,6 +188,7 @@ class Updater(private val c: Context) {
             val f = File(dir, "voxtape.apk")
             val con = URL(u.url).openConnection() as HttpURLConnection
             con.connectTimeout = 15_000; con.readTimeout = 30_000
+            check(con.responseCode == 200)
             val total = con.contentLengthLong
             var done = 0L
             con.inputStream.use { i -> f.outputStream().use { o ->
@@ -215,5 +210,5 @@ class Updater(private val c: Context) {
         .setDataAndType(FileProvider.getUriForFile(c, "${c.packageName}.files", f), "application/vnd.android.package-archive")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    companion object { const val REPO = "10UR66/voxtape" }
+    companion object { const val BASE = BuildConfig.UPDATE_URL }
 }

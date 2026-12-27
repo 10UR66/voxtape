@@ -66,6 +66,8 @@ fun Root(app: App, micDenied: MutableState<Boolean>, onRecord: () -> Unit, start
     val rec by Recorder.state.collectAsStateWithLifecycle()
     val recs by app.store.recordings.collectAsStateWithLifecycle()
     val open = recs.firstOrNull { it.id == openId }
+    val upd by app.updater.state.collectAsStateWithLifecycle()
+    val newVersion = upd is UpdateState.Available || upd is UpdateState.Ready
 
     LaunchedEffect(event) {
         val e = event ?: return@LaunchedEffect
@@ -91,8 +93,9 @@ fun Root(app: App, micDenied: MutableState<Boolean>, onRecord: () -> Unit, start
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
             if (open == null) NavigationBar(containerColor = d.panel, tonalElevation = 0.dp) {
-                @Composable fun RowScope.item(k: String, t: String, i: ImageVector) = NavigationBarItem(
-                    tab == k, { tab = k }, { Icon(i, null) }, label = { Text(t) },
+                @Composable fun RowScope.item(k: String, name: String, i: ImageVector) = NavigationBarItem(
+                    tab == k, { tab = k },
+                    { BadgedBox({ if (k == "ayarlar" && newVersion) Badge(containerColor = d.amber) }) { Icon(i, if (k == "ayarlar" && newVersion) t("Yeni sürüm var", "New version available") else null) } }, label = { Text(name) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = d.amber, selectedTextColor = d.text, indicatorColor = d.well, unselectedIconColor = d.muted, unselectedTextColor = d.muted
                     )
@@ -110,7 +113,7 @@ fun Root(app: App, micDenied: MutableState<Boolean>, onRecord: () -> Unit, start
             when (s) {
                 "kaydet" -> RecordScreen(app, rec, onRecord)
                 "kayitlar" -> LibraryScreen(app, recs) { openId = it }
-                "ayarlar" -> SettingsScreen(app)
+                "ayarlar" -> SettingsScreen(app, rec.status == Status.IDLE)
                 else -> {
                     // Çıkış geçişi sırasında kayıt null olabilir
                     var last by remember { mutableStateOf(open) }
@@ -420,7 +423,7 @@ fun PlayerScreen(app: App, r: Recording, recording: Boolean, onBack: () -> Unit)
 
 @SuppressLint("BatteryLife")
 @Composable
-fun SettingsScreen(app: App) {
+fun SettingsScreen(app: App, idle: Boolean) {
     val d = LocalDeck.current
     val ctx = LocalContext.current
     val theme by app.prefs.theme.collectAsStateWithLifecycle()
@@ -447,7 +450,7 @@ fun SettingsScreen(app: App) {
                 is UpdateState.Ready -> Button({
                     if (ctx.packageManager.canRequestPackageInstalls()) ctx.startActivity(app.updater.installIntent(u.file))
                     else ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
-                }, Modifier.padding(top = 8.dp)) { Text(t("Güncellemeyi kur", "Install update")) }
+                }, Modifier.padding(top = 8.dp), enabled = idle) { Text(if (idle) t("Güncellemeyi kur", "Install update") else t("Kayıt bitince kurulabilir", "Install after recording")) }
                 else -> {
                     val msg = when (u) { UpdateState.Checking -> t("Bakılıyor…", "Checking…"); UpdateState.Latest -> t("Yeni bir sürüm yok.", "You have the latest version."); is UpdateState.Failed -> u.text; else -> null }
                     if (msg != null) Text(msg, style = MaterialTheme.typography.bodyMedium, color = d.muted)

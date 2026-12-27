@@ -14,4 +14,4 @@ Android 10 ve üzeri için Türkçe ve İngilizce ses kayıt uygulaması. Reklam
 ## Build
 
 `gradle :app:assembleRelease`. Signing needs a local `keystore.properties` and keystore, which are not in this repository.
-The app updates itself from the APK attached to the latest release (`vX.Y.Z`).
+The app updates itself from `ota/version.json` and the APK next to it.
