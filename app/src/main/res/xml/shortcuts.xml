@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="record" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_record">
+        <intent android:action="tr.com.onurgorgulu.ogkayit.RECORD"
+            android:targetPackage="tr.com.onurgorgulu.ogkayit"
+            android:targetClass="tr.com.onurgorgulu.ogkayit.MainActivity" />
+    </shortcut>
+</shortcuts>
