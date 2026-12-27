@@ -9,6 +9,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -23,7 +24,14 @@ val Sora = FontFamily(sora(300), sora(400), sora(500), sora(600))
 data class Skin(
     val dark: Boolean, val bg: Color, val sheetTop: Color, val sheet: Color, val panel: Color, val line: Color, val edge: Color, val shade: Color,
     val text: Color, val muted: Color, val accent: Color, val on: Color, val onText: Color, val ramp: List<Color>,
-) { val red = Color(0xFFF0313A) }
+) {
+    val red = Color(0xFFF0313A)
+    private val warm get() = accent == Color(0xFFFF8A6E)
+    /** Zemin yukarıda biraz aydınlık, aşağıda [bg]. */
+    val back: Brush get() = Brush.verticalGradient(0f to (if (!dark) Color.White else if (warm) Color(0xFF1C1214) else Color(0xFF0B1530)), .6f to bg)
+    /** Oynatma ve paylaşma düğmelerinin rengi. */
+    val play: Brush get() = Brush.linearGradient(if (warm) listOf(Color(0xFFFF7A5C), Color(0xFFDB2F2B), Color(0xFF9A1020)) else listOf(Color(0xFF5BA4FF), Color(0xFF1E5CF3), Color(0xFF0D33B8)))
+}
 
 val Gece = Skin(
     true, Color(0xFF060B18), Color(0xFF121C34), Color(0xFF0A1122), Color(0xFF16213B), Color(0xFF26314C), Color(0x52BED7FF), Color(0xFF00040F),

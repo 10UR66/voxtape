@@ -40,6 +40,8 @@ data class RecState(
     /** Telefon görüşmesi gibi başka bir uygulama mikrofonu aldı. */
     val micTaken: Boolean = false,
     val wave: List<Float> = emptyList(),
+    /** Baştan beri üretilen çizgi değeri sayısı; [wave] bunların sonuncularıdır. */
+    val waveCount: Long = 0,
     val markers: List<Marker> = emptyList(),
 )
 
@@ -51,7 +53,7 @@ sealed interface RecEvent {
 /** Arayüz ile servis arasındaki tek ortak nokta. */
 object Recorder {
     const val PEAK_MS = 50
-    const val WAVE_POINTS = 110
+    const val WAVE_POINTS = 240
     val state = MutableStateFlow(RecState())
     val event = MutableStateFlow<RecEvent?>(null)
     @Volatile var activeSession: String? = null
@@ -250,7 +252,7 @@ class RecorderService : Service() {
             val buf = ShortArray(1024)
             val perPeak = rate * Recorder.PEAK_MS / 1000
             var peakAcc = 0f; var peakN = 0
-            val wave = ArrayDeque<Float>()
+            val wave = ArrayDeque<Float>(); var waveCount = 0L
             var slow = -35f
             var clipUntil = 0L
             var base = Long.MIN_VALUE
@@ -294,7 +296,7 @@ class RecorderService : Service() {
                         peakN += take; o += take
                         if (peakN == perPeak) {
                             peaksOut.write((peakAcc * 255).toInt().coerceIn(0, 255))
-                            wave.addLast(peakAcc)
+                            wave.addLast(peakAcc); waveCount++
                             if (wave.size > Recorder.WAVE_POINTS) wave.removeFirst()
                             peakAcc = 0f; peakN = 0
                         }
@@ -309,7 +311,7 @@ class RecorderService : Service() {
                         else it.copy(
                             elapsedMs = ms, levelDb = level, clipping = now < clipUntil,
                             tooQuiet = gate == null && ms > 4000 && slow < -52f,
-                            skipping = gate?.open == false, wave = wave.toList()
+                            skipping = gate?.open == false, wave = wave.toList(), waveCount = waveCount
                         )
                     }
                 }

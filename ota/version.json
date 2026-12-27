@@ -1,6 +1,6 @@
 {
-  "version": "1.3.0",
-  "tr": "Metni düzenli bir PDF, Word belgesi veya mesaj olarak paylaşma. Ana ekranda artık kayıtlar ve metinler görünmüyor.",
-  "en": "Share transcripts as a neat PDF, Word document or message. The home screen no longer shows recordings or text.",
+  "version": "1.4.0",
+  "tr": "Yeni tasarım: sade ana ekran, kayıtta sesinizle akan çizgiler, yenilenen Kayıtlarım ve dinleme ekranı.",
+  "en": "New design: a clean home screen, live sound lines while recording, and refreshed library and player.",
   "apk": "Voxtape.apk"
 }

@@ -40,6 +40,10 @@ fun decodeMarkers(s: String) = s.lines().mapNotNull { l ->
     Marker(ms, l.substringAfter('|', ""))
 }
 
+private val AUTO = Regex("^(.+?) \\d{1,2} \\p{L}{3,5}\\.? \\d{2}[.:]\\d{2}$")
+/** Otomatik adın sonundaki tarih, yanında zaten yazdığı için ekranda gösterilmez. */
+val Recording.shortTitle get() = AUTO.find(title)?.groupValues?.get(1) ?: title
+
 val TR: Locale = Locale.forLanguageTag("tr-TR")
 fun defaultTitle(mode: Mode, at: Long) = "${mode.label} ${SimpleDateFormat("d MMM HH.mm", Lang.locale).format(Date(at))}"
 

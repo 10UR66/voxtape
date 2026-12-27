@@ -10,7 +10,14 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -66,178 +73,91 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Sesle dalgalanan ışık kumaşı. Hazır resim değildir: her karede ekranın kendi çözünürlüğünde,
- * köşeleri renkli bir ağ olarak çizilir. Kumaşın katlandığı yerde teller sıklaşır ve parlar.
+ * Kayıt sürerken akan ses çizgileri. Yeni ses kırmızı imlecin yanında oluşur, sola kayar.
+ * [wave] son değerler (her biri 50 ms), [count] baştan beri üretilen değer sayısı.
  */
-private const val THREADS = 15
-
-private class Silk {
-    private val s = 46
-    private val n = 110
-    private val verts = FloatArray(s * n * 2)
-    private val cols = IntArray(s * n * 2) // Android, köşe başına bir renk ister; dizi vertexCount kadar olmalı
-    private val ys = FloatArray(s * n)
-    private val idx = ShortArray((s - 1) * (n - 1) * 6).also {
-        var i = 0
-        for (k in 0 until s - 1) for (x in 0 until n - 1) {
-            val a = (k * n + x).toShort(); val b = (a + 1).toShort(); val c = (a + n).toShort(); val d = (c + 1).toShort()
-            it[i++] = a; it[i++] = b; it[i++] = c; it[i++] = b; it[i++] = d; it[i++] = c
+@Composable
+fun LiveLines(wave: List<Float>, count: Long, running: Boolean, marks: List<Marker>, modifier: Modifier = Modifier) {
+    val d = LocalSkin.current
+    val c = LocalContext.current
+    val still = remember { Settings.Global.getFloat(c.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val target by rememberUpdatedState(count)
+    var pos by remember { mutableDoubleStateOf(count.toDouble()) }
+    // Değerler kesik kesik gelir; konum her karede akıtılır ki çizgiler takılmadan kaysın
+    LaunchedEffect(running, still) {
+        var last = 0L
+        while (running && !still) withFrameNanos { n ->
+            val dt = if (last == 0L) 0.0 else ((n - last) / 1e9).coerceAtMost(.1); last = n
+            val gap = target - pos
+            pos = if (gap > 30 || gap < 0) target.toDouble() else minOf(target.toDouble(), pos + dt * 20 * (1 + (gap - 3) * .15).coerceAtLeast(.3))
         }
     }
-    private val gr = 9
-    private val gv = FloatArray(gr * n * 2)
-    private val gc = IntArray(gr * n * 2)
-    private val gi = ShortArray((gr - 1) * (n - 1) * 6).also {
-        var i = 0
-        for (k in 0 until gr - 1) for (x in 0 until n - 1) {
-            val a = (k * n + x).toShort(); val b = (a + 1).toShort(); val c = (a + n).toShort(); val d = (c + 1).toShort()
-            it[i++] = a; it[i++] = b; it[i++] = c; it[i++] = b; it[i++] = d; it[i++] = c
-        }
-    }
-    private val env = FloatArray(n) { x -> cos((x / (n - 1f) - .5f) * 2 * PI.toFloat() / 2 * .985f).coerceAtLeast(0f) }
-    private val envY = FloatArray(n) { env[it].pow(1.3f) }
-    private val envA = FloatArray(n) { env[it].pow(.5f) }
-    private val tmp = FloatArray(s * n)
-    private val hue = FloatArray(n)
-    private val sx = FloatArray(n)
-    private val cx = FloatArray(n)
-    private val path = android.graphics.Path()
-    private val shaders = arrayOfNulls<Shader>(THREADS + 1)
-    private var lineW = 0f
-    private var lineFor: Skin? = null
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-    private var rampFor: Skin? = null
-    private val ramp = IntArray(256)
-
-    /** out += amp * sin(2π·fx·x + phase + fu·u) */
-    private fun wave(out: FloatArray, amp: Float, fx: Float, phase: Float, fu: Float) {
-        for (x in 0 until n) { val a = x / (n - 1f) * 2 * PI.toFloat() * fx + phase; sx[x] = sin(a) * amp; cx[x] = cos(a) * amp }
-        for (k in 0 until s) {
-            val b = k / (s - 1f) * fu; val su = sin(b); val cu = cos(b)
-            var i = k * n
-            for (x in 0 until n) out[i++] += sx[x] * cu + cx[x] * su
-        }
-    }
-
-    private fun rgb(p: Float) = ramp[(p.coerceIn(0f, 1f) * 255).toInt()]
-
-    fun draw(c: NCanvas, w: Float, h: Float, t: Float, level: Float, skin: Skin, dp: Float) {
-        if (rampFor !== skin) {
-            rampFor = skin
-            for (i in 0..255) {
-                val p = i / 255f
-                ramp[i] = (if (p < .5f) lerp(skin.ramp[0], skin.ramp[1], p * 2) else lerp(skin.ramp[1], skin.ramp[2], p * 2 - 1)).toArgb() and 0xFFFFFF
+    val at = if (running && !still) pos else count.toDouble()
+    Canvas(modifier.clearAndSetSemantics {}) {
+        val px = 3.5.dp.toPx() // bir değerin genişliği; bir çizgi iki değer
+        val head = size.width * .74f
+        val top = 16.dp.toPx(); val foot = 26.dp.toPx()
+        val mid = top + (size.height - top - foot) / 2; val half = (size.height - top - foot) / 2 - 6.dp.toPx()
+        val w = 4.dp.toPx(); val near = head - 6.dp.toPx()
+        val fill = Brush.verticalGradient(listOf(d.ramp[2], d.ramp[1], d.ramp[0], d.ramp[1], d.ramp[2]), mid - half, mid + half)
+        fun fade(x: Float) = (x / (size.width * .28f)).coerceIn(0f, 1f)
+        val first = count - wave.size
+        var g = (at / 2).toLong()
+        while (g >= 0) {
+            val x = near - ((at - g * 2) * px).toFloat()
+            if (x < -w) break
+            val i = (g * 2 - first).toInt()
+            if (i < 0) break
+            if (i < wave.size && x <= near) {
+                val v = maxOf(wave[i], wave.getOrElse(i + 1) { 0f })
+                val grow = ((near - x) / (px * 2)).coerceIn(0f, 1f) // imleçten çıkarken büyür
+                val h = (v.pow(.7f) * half * grow).coerceAtLeast(1.5.dp.toPx())
+                drawLine(fill, Offset(x, mid - h), Offset(x, mid + h), w, StrokeCap.Round, alpha = fade(x))
             }
+            g--
         }
-        val pi = PI.toFloat()
-        val mid = h * .5f
-        // sin(a + b) açılımıyla her karede on binlerce yerine birkaç yüz sinüs hesaplanır
-        ys.fill(0f)
-        val q = (1 - level) * .33f; val v = level * .46f
-        wave(ys, q * .62f, 1.05f, t * .55f, 1.9f); wave(ys, q * .26f, 2.1f, -t * .4f, 2.6f)
-        if (v > .002f) { wave(ys, v * .55f, 1.6f, t * 1.7f, 2.1f); wave(ys, v * .36f, 3.7f, -t * 2.3f, 3.3f); wave(ys, v * .17f, 8.3f, t * 3.4f, 1.7f) }
-        tmp.fill(0f); wave(tmp, .58f, 1.1f / pi, 0f, pi)
-        for (k in 0 until s) {
-            val u = k / (s - 1f)
-            for (x in 0 until n) { val i = k * n + x; ys[i] = mid + ys[i] * envY[x] * (.42f + tmp[i]) * h + (u - .5f) * .014f * h * env[x] }
+        var x = head + 9.dp.toPx()
+        while (x < size.width) { drawCircle(d.muted, 1.1.dp.toPx(), Offset(x, mid), .55f); x += 7.dp.toPx() }
+        // Zaman cetveli: çeyrek saniyede bir çentik, tam saniyede uzunu
+        val y = size.height - foot + 12.dp.toPx()
+        var k = kotlin.math.ceil((at + (size.width - head) / px) / 5).toLong()
+        while (k >= -200) {
+            val tx = head - ((at - k * 5) * px).toFloat()
+            if (tx < 0) break
+            if (tx <= size.width) drawLine(d.muted, Offset(tx, y), Offset(tx, y + (if (k.mod(4L) == 0L) 9 else 5).dp.toPx()), 1.3.dp.toPx(), alpha = .5f * fade(tx).coerceAtLeast(.25f))
+            k--
         }
-        tmp.fill(0f); wave(tmp, .5f, .045f * (n - 1) / (2 * pi), t * .5f, 5f)
-        for (x in 0 until n) hue[x] = .28f * (.5f + .5f * sin(x * .04f + t * .35f))
-        val add = skin.dark
-        paint.blendMode = if (add) BlendMode.PLUS else BlendMode.SRC_OVER
-        // Işığın çevreye yayılması
-        if (add) {
-            val spread = h * (.30f + .08f * level)
-            for (x in 0 until n) {
-                var a = 0f; for (k in 0 until s step 5) a += ys[k * n + x]
-                val m = a / ((s + 4) / 5)
-                val col = rgb(.18f + .30f * (.5f + .5f * sin(x * .06f + t * .3f)))
-                for (r in 0 until gr) {
-                    val q = (r / (gr - 1f) - .5f) * 2
-                    val i = r * n + x
-                    gv[i * 2] = w * x / (n - 1f); gv[i * 2 + 1] = m + q * spread
-                    val g = (exp(-q * q * 4.2f) - .015f).coerceAtLeast(0f) * (.20f + .16f * level) * (.25f + .75f * env[x])
-                    gc[i] = ((if (r == 0 || r == gr - 1) 0 else (g * 255).toInt()) shl 24) or col
-                }
-            }
-            c.drawVertices(NCanvas.VertexMode.TRIANGLES, gv.size, gv, 0, null, 0, gc, 0, gi, 0, gi.size, paint)
-        }
-        val fine = 2.1f * dp
-        for (k in 0 until s) {
-            val u = k / (s - 1f)
-            for (x in 0 until n) {
-                val i = k * n + x
-                val up = ys[(if (k > 0) k - 1 else 0) * n + x]; val dn = ys[(if (k < s - 1) k + 1 else k) * n + x]
-                val gap = abs(dn - up) / (if (k == 0 || k == s - 1) 1f else 2f)
-                val dens = (fine / (gap + fine * .28f)).coerceAtMost(3f)
-                val z = .5f + tmp[i]; val sh = .45f + .55f * z * z
-                val a = dens * sh * envA[x] * (if (add) .23f else .20f)
-                verts[i * 2] = w * x / (n - 1f); verts[i * 2 + 1] = ys[i]
-                cols[i] = ((a.coerceIn(0f, .8f) * 255).toInt() shl 24) or rgb(.72f * u + hue[x])
-            }
-        }
-        c.drawVertices(NCanvas.VertexMode.TRIANGLES, verts.size, verts, 0, null, 0, cols, 0, idx, 0, idx.size, paint)
-        // Kumaşın kenar telleri: ince ve keskin
-        paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND
-        if (lineW != w || lineFor !== skin) {
-            lineW = w; lineFor = skin
-            for (j in 0..THREADS) {
-                val edge = j == 0 || j == THREADS
-                val c0 = rgb(.12f + .84f * j / THREADS)
-                val top = if (edge) (if (add) 235 else 200) else if (add) 84 else 70
-                shaders[j] = LinearGradient(0f, 0f, w, 0f, intArrayOf(c0, (top shl 24) or c0, (top shl 24) or c0, c0), floatArrayOf(0f, .3f, .7f, 1f), Shader.TileMode.CLAMP)
-            }
-        }
-        paint.color = -0x1000000
-        for (j in 0..THREADS) {
-            val k = j * (s - 1) / THREADS
-            val edge = j == 0 || j == THREADS
-            // Tek parça, yumuşatılmış yol: parçalı çizgide ek yerleri parlak noktalar bırakır
-            path.rewind(); path.moveTo(0f, ys[k * n])
-            for (x in 1 until n - 1) {
-                val x0 = verts[(k * n + x) * 2]; val x1 = verts[(k * n + x + 1) * 2]
-                path.quadTo(x0, ys[k * n + x], (x0 + x1) / 2, (ys[k * n + x] + ys[k * n + x + 1]) / 2)
-            }
-            path.lineTo(w, ys[k * n + n - 1])
-            paint.shader = shaders[j]
-            if (edge && add) {
-                for (g in 6 downTo 1) { paint.strokeWidth = (1.5f + g * 1.7f) * dp; paint.alpha = 4 + (7 - g) * 4; c.drawPath(path, paint) }
-                paint.alpha = 255
-            }
-            paint.strokeWidth = (if (edge) 1.5f else .7f) * dp
-            c.drawPath(path, paint)
-        }
-        paint.shader = null
-        paint.style = Paint.Style.FILL
+        marks.forEach { m -> val mx = near - ((at - m.ms / 50.0) * px).toFloat(); if (mx > 0 && mx < near) flag(mx, d.text.copy(alpha = fade(mx))) }
+        drawLine(d.red, Offset(head, 5.dp.toPx()), Offset(head, size.height - foot + 2.dp.toPx()), 2.5.dp.toPx(), StrokeCap.Round)
+        drawCircle(d.red, 5.5.dp.toPx(), Offset(head, 6.dp.toPx()))
     }
 }
 
+/** Listedeki küçük ses çizgisi. */
 @Composable
-fun SilkWave(level: Float, modifier: Modifier = Modifier) {
-    val skin = LocalSkin.current
-    val dp = LocalDensity.current.density
-    val silk = remember { Silk() }
-    val target by rememberUpdatedState(level)
-    var time by remember { mutableFloatStateOf(1.6f) }
-    var shown by remember { mutableFloatStateOf(level) }
-    val ctx = LocalContext.current
-    val still = remember { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-    LaunchedEffect(still) {
-        var last = 0L; var skip = false
-        while (true) withFrameNanos { now ->
-            // Sakinken yarı hızda çiz, pil harcama
-            skip = !skip
-            if (skip && target < .02f && shown < .02f) return@withFrameNanos
-            val dt = if (last == 0L) 0f else ((now - last) / 1e9f).coerceAtMost(.1f)
-            last = now
-            shown += (target - shown) * (1 - exp(-dt * if (target > shown) 11f else 4f))
-            if (!still) time += dt * (.8f + shown * .9f)
+fun MiniWave(peaks: ByteArray, modifier: Modifier = Modifier) {
+    val col = LocalSkin.current.let { if (it.dark) it.ramp[1] else it.accent }
+    // Bu kadar küçükte ortalama düz çıkar; kaydın farklı yerlerinden örnek alınır
+    val bars = remember(peaks) { ByteArray(14) { i -> if (peaks.isEmpty()) 0 else peaks[((i + .37f) / 14 * peaks.size).toInt()] } }
+    Canvas(modifier.clearAndSetSemantics {}) {
+        val step = size.width / 14
+        for (i in 0 until 14) {
+            val v = bars.getOrElse(i) { 0 }.toInt() and 0xFF
+            val h = ((v / 255f).pow(.8f) * size.height / 2).coerceAtLeast(1.dp.toPx())
+            drawLine(col, Offset((i + .5f) * step, size.height / 2 - h), Offset((i + .5f) * step, size.height / 2 + h), step * .5f, StrokeCap.Round)
         }
     }
-    Canvas(modifier.clearAndSetSemantics {}) {
-        val t = time; val l = shown
-        drawIntoCanvas { silk.draw(it.nativeCanvas, size.width, size.height, t, l, skin, dp) }
-    }
+}
+
+/** Renkli yuvarlak oynat/duraklat düğmesi. */
+@Composable
+fun PlayButton(playing: Boolean, label: String, onClick: () -> Unit, size: Dp, enabled: Boolean = true) {
+    val d = LocalSkin.current
+    Box(
+        Modifier.size(size).alpha(if (enabled) 1f else .4f).semantics { contentDescription = label }
+            .drawBehind { if (size > 60.dp) { val r = this.size.minDimension * .72f; val o = center + Offset(0f, 7.dp.toPx()); drawCircle(Brush.radialGradient(listOf(d.ramp[0].copy(alpha = .42f), Color.Transparent), o, r), r, o) } }
+            .clip(CircleShape).background(d.play).clickable(enabled = enabled, role = Role.Button, onClick = onClick), Alignment.Center
+    ) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, Modifier.size(size * .46f), tint = Color.White) }
 }
 
 /** Rakamları sabit genişlikte dizer; süre akarken yazı titremez. */
@@ -271,13 +191,12 @@ fun SeekWave(peaks: ByteArray, progress: Float, markers: List<Float>, onSeek: (F
     ) {
         val step = 4.dp.toPx()
         val n = (size.width / step).toInt().coerceAtLeast(1)
-        val bars = downsample(peaks, n)
+        val bars = overview(peaks, n)
         val mid = size.height / 2
         val h = size.height / 2 - 3.dp.toPx()
         val grad = Brush.horizontalGradient(d.ramp)
         for (i in 0 until n) {
-            val v = if (bars.isEmpty()) 0f else (bars[(i.toLong() * bars.size / n).toInt()].toInt() and 0xFF) / 255f
-            val a = (sqrt(v) * h).coerceAtLeast(1.dp.toPx())
+            val a = (bars[i] * h).coerceAtLeast(1.dp.toPx())
             val x = (i + .5f) * size.width / n
             if ((i + .5f) / n <= progress) drawLine(grad, Offset(x, mid - a), Offset(x, mid + a), step * .58f, StrokeCap.Round)
             else drawLine(d.muted.copy(alpha = .42f), Offset(x, mid - a), Offset(x, mid + a), step * .58f, StrokeCap.Round)

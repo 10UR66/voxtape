@@ -58,7 +58,7 @@ fun textDoc(r: Recording, lang: String): TextDoc {
         else if (min < 60) t("$min dakika", "$min min") else t("${min / 60} saat ${min % 60} dakika", "${min / 60} h ${min % 60} min")
     val span = clock(0)?.let { a -> val b = clock(r.durationMs); if (b == null || b == a) a else "$a – $b" } ?: hm.format(Date(r.created))
     return TextDoc(
-        r.title, SimpleDateFormat("d MMMM yyyy, EEEE", Lang.locale).format(Date(r.created)),
+        r.shortTitle, SimpleDateFormat("d MMMM yyyy, EEEE", Lang.locale).format(Date(r.created)),
         listOf(span, length, if (lang == "tr") t("Türkçe", "Turkish") else t("İngilizce", "English")).joinToString("   "),
         paragraphs(x.lines, r.markers).map { (ms, s, m) -> DocRow(clock(ms), formatTime(ms), s, m) },
         if (x.complete) t("Voxtape ile ses kaydından yazıya dökülmüştür.", "Transcribed from an audio recording with Voxtape.")

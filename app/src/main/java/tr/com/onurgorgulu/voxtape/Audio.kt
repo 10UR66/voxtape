@@ -190,6 +190,23 @@ fun downsample(p: ByteArray, max: Int): ByteArray {
     }
 }
 
+/**
+ * Kaydın tümünü [n] çizgide gösterir (0..1). Uzun kayıtta her aralığın en yükseği alınırsa hepsi tavana değer;
+ * ortalama alınıp aradaki fark açılır, konuşulan ve susulan yerler ayırt edilir.
+ */
+fun overview(p: ByteArray, n: Int): FloatArray {
+    if (p.isEmpty()) return FloatArray(n)
+    val v = FloatArray(n) { i ->
+        val a = (i.toLong() * p.size / n).toInt().coerceAtMost(p.size - 1); val b = max(a + 1, ((i + 1L) * p.size / n).toInt()).coerceAtMost(p.size)
+        var s = 0; for (j in a until b) s += p[j].toInt() and 0xFF
+        s / 255f / (b - a)
+    }
+    val hi = v.max(); val lo = v.min()
+    if (hi < .02f) return v
+    val open = if (hi - lo > hi * .15f) 1f else 0f // baştan sona aynı düzeydeyse farkı zorla açma
+    return FloatArray(n) { val r = v[it] / hi; val e = (v[it] - lo) / (hi - lo + 1e-6f); (if (open > 0) .12f + .88f * (.35f * r + .65f * e) else r * .7f) * minOf(1f, .45f + hi) }
+}
+
 fun formatTime(ms: Long): String {
     val s = ms / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%02d:%02d".format(s / 60, s % 60)
