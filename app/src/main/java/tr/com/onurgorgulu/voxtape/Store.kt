@@ -25,8 +25,10 @@ data class Marker(val ms: Long, val label: String)
 data class Recording(
     val id: Long, val uri: String, val title: String, val created: Long, val durationMs: Long,
     val size: Long, val mode: String, val folder: String?, val favorite: Boolean, val trashedAt: Long,
-    val peaks: ByteArray, val markers: List<Marker>,
-)
+    val peaks: ByteArray, val markers: List<Marker>, val tr: Transcript? = null, val en: Transcript? = null,
+) {
+    fun text(lang: String) = if (lang == "tr") tr else en
+}
 
 fun encodeMarkers(m: List<Marker>) = m.joinToString("\n") { "${it.ms}|${it.label.replace('\n', ' ')}" }
 fun decodeMarkers(s: String) = s.lines().mapNotNull { l ->
@@ -37,16 +39,18 @@ fun decodeMarkers(s: String) = s.lines().mapNotNull { l ->
 val TR: Locale = Locale.forLanguageTag("tr-TR")
 fun defaultTitle(mode: Mode, at: Long) = "${mode.label} ${SimpleDateFormat("d MMM HH.mm", Lang.locale).format(Date(at))}"
 
-private class Db(c: Context) : SQLiteOpenHelper(c, "kayitlar.db", null, 1) {
+private class Db(c: Context) : SQLiteOpenHelper(c, "kayitlar.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE rec(id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT UNIQUE, uri TEXT NOT NULL, title TEXT NOT NULL,
             created INTEGER, duration INTEGER, size INTEGER, mode TEXT, folder TEXT, fav INTEGER DEFAULT 0,
-            trashed INTEGER DEFAULT 0, peaks BLOB, markers TEXT)"""
+            trashed INTEGER DEFAULT 0, peaks BLOB, markers TEXT, text_tr TEXT, text_en TEXT)"""
         )
         db.execSQL("CREATE TABLE folder(name TEXT PRIMARY KEY)")
     }
-    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {
+        if (o < 2) { db.execSQL("ALTER TABLE rec ADD COLUMN text_tr TEXT"); db.execSQL("ALTER TABLE rec ADD COLUMN text_en TEXT") }
+    }
 }
 
 /** Kayıt sürerken veriler burada birikir; süreç ölse bile buradan kurtarılır. */
@@ -81,11 +85,12 @@ class Store(private val app: Context) {
     fun reload() {
         val list = ArrayList<Recording>()
         db.readableDatabase.rawQuery(
-            "SELECT id,uri,title,created,duration,size,mode,folder,fav,trashed,peaks,markers FROM rec ORDER BY created DESC", null
+            "SELECT id,uri,title,created,duration,size,mode,folder,fav,trashed,peaks,markers,text_tr,text_en FROM rec ORDER BY created DESC", null
         ).use { c ->
             while (c.moveToNext()) list += Recording(
                 c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "",
-                c.getString(7), c.getInt(8) == 1, c.getLong(9), c.getBlob(10) ?: ByteArray(0), decodeMarkers(c.getString(11) ?: "")
+                c.getString(7), c.getInt(8) == 1, c.getLong(9), c.getBlob(10) ?: ByteArray(0), decodeMarkers(c.getString(11) ?: ""),
+                Transcript.decode(c.getString(12)), Transcript.decode(c.getString(13))
             )
         }
         recordings.value = list
@@ -160,6 +165,9 @@ class Store(private val app: Context) {
     fun trash(r: Recording) = edit(r.id) { put("trashed", System.currentTimeMillis()) }
     fun restore(r: Recording) = edit(r.id) { put("trashed", 0) }
     fun setMarkers(id: Long, m: List<Marker>) = edit(id) { put("markers", encodeMarkers(m.sortedBy { it.ms })) }
+
+    @Synchronized
+    fun setText(id: Long, lang: String, x: Transcript) = edit(id) { put(if (lang == "tr") "text_tr" else "text_en", x.encode()) }
 
     fun deleteForever(r: Recording) {
         runCatching { app.contentResolver.delete(Uri.parse(r.uri), null, null) }

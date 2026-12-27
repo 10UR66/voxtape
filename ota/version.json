@@ -1,1 +1,6 @@
-{"version":"1.1.0","tr":"İlk Voxtape sürümü.","en":"First Voxtape release.","apk":"Voxtape.apk"}
+{
+  "version": "1.2.0",
+  "tr": "Yepyeni tasarım, üç renk seçeneği ve yeni simge. Kayıtları Türkçe ve İngilizce metne çevirme (Android 13 ve üzeri).",
+  "en": "All-new design, three colour themes and a new icon. Turn recordings into Turkish or English text (Android 13 and up).",
+  "apk": "Voxtape.apk"
+}

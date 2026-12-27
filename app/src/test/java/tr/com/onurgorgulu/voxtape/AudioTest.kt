@@ -79,4 +79,22 @@ class AudioTest {
         assertTrue(Lang.isTurkey("tr", "de", "DE")); assertTrue(Lang.isTurkey("", "", "TR")); assertTrue(Lang.isTurkey(null, "TR", "US"))
         assertFalse(Lang.isTurkey("de", "tr", "TR")); assertFalse(Lang.isTurkey("", "us", "TR")); assertFalse(Lang.isTurkey("", "", ""))
     }
+
+    @Test fun transcriptStorage() {
+        val x = Transcript(24_000, listOf(Marker(0, "Merhaba | nasılsınız"), Marker(12_000, "İyiyim")))
+        assertEquals(x, Transcript.decode(x.encode())); assertNull(Transcript.decode(null)); assertTrue(Transcript.decode("-1\n")!!.complete)
+    }
+
+    @Test fun resampleAndCut() {
+        for (rate in listOf(44100, 48000)) {
+            val o = ShortSink(10); val r = Resampler(rate)
+            for (i in 0 until rate * 10) r.push((sin(2 * PI * 440 * i / rate) * 12000).toInt().toShort(), o)
+            assertEquals(160_000.0, o.n.toDouble(), 2.0)
+            var z = 0; for (i in 1 until o.n) if (o.a[i - 1] < 0 && o.a[i] >= 0) z++
+            assertEquals(4400.0, z.toDouble(), 3.0)
+        }
+        val a = tone(16000 * 24, .4f); for (i in 16000 * 17 until 16000 * 17 + 6400) a[i] = 0
+        val c = cutPoint(a, a.size); assertTrue("$c", c in 16000 * 17 until 16000 * 17 + 6400)
+        assertTrue(cutPoint(noise(8000, .1f), 8000) in 1..8000)
+    }
 }

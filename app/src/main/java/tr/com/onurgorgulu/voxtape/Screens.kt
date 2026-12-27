@@ -8,6 +8,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,6 +37,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -53,21 +67,19 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 
-private val TimeStyle = TextStyle(fontFamily = Condensed, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
+private val Tnum = TextStyle(fontFamily = Sora, fontWeight = FontWeight.Medium, fontFeatureSettings = "tnum")
 
 @Composable
-fun Root(app: App, micDenied: MutableState<Boolean>, onRecord: () -> Unit, start: String = "kaydet") {
-    var tab by rememberSaveable { mutableStateOf(start) }
+fun Root(app: App, micDenied: MutableState<Boolean>, onRecord: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf("ana") }
     var openId by rememberSaveable { mutableLongStateOf(-1L) }
-    val d = LocalDeck.current
+    val d = LocalSkin.current
     val ctx = LocalContext.current
     val snack = remember { SnackbarHostState() }
     val event by Recorder.event.collectAsStateWithLifecycle()
     val rec by Recorder.state.collectAsStateWithLifecycle()
     val recs by app.store.recordings.collectAsStateWithLifecycle()
     val open = recs.firstOrNull { it.id == openId }
-    val upd by app.updater.state.collectAsStateWithLifecycle()
-    val newVersion = upd is UpdateState.Available || upd is UpdateState.Ready
 
     LaunchedEffect(event) {
         val e = event ?: return@LaunchedEffect
@@ -77,6 +89,8 @@ fun Root(app: App, micDenied: MutableState<Boolean>, onRecord: () -> Unit, start
         }
         if (Recorder.event.value === e) Recorder.event.value = null
     }
+    // Kayıt başlayınca her zaman kayıt ekranı görünür
+    LaunchedEffect(rec.status == Status.IDLE) { if (rec.status != Status.IDLE) { app.player.close(); openId = -1L; page = "ana" } }
     if (micDenied.value) AlertDialog(
         onDismissRequest = { micDenied.value = false },
         title = { Text(t("Mikrofon izni kapalı", "Microphone access is off")) },
@@ -84,64 +98,85 @@ fun Root(app: App, micDenied: MutableState<Boolean>, onRecord: () -> Unit, start
         confirmButton = { TextButton({ micDenied.value = false; (ctx as? MainActivity)?.openAppSettings() }) { Text(t("Ayarları aç", "Open settings")) } },
         dismissButton = { TextButton({ micDenied.value = false }) { Text(t("Vazgeç", "Cancel")) } },
     )
+    fun back() { if (openId != -1L) { app.player.close(); openId = -1L } else page = "ana" }
+    BackHandler(openId != -1L || page != "ana") { back() }
 
-    BackHandler(openId != -1L || tab != "kaydet") { if (openId != -1L) { app.player.close(); openId = -1L } else tab = "kaydet" }
-
-    Scaffold(
-        Modifier.background(Brush.verticalGradient(listOf(d.top, d.bottom))),
-        containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        snackbarHost = { SnackbarHost(snack) },
-        bottomBar = {
-            if (open == null) NavigationBar(containerColor = d.panel, tonalElevation = 0.dp) {
-                @Composable fun RowScope.item(k: String, name: String, i: ImageVector) = NavigationBarItem(
-                    tab == k, { tab = k },
-                    { BadgedBox({ if (k == "ayarlar" && newVersion) Badge(containerColor = d.amber) }) { Icon(i, if (k == "ayarlar" && newVersion) t("Yeni sürüm var", "New version available") else null) } }, label = { Text(name) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = d.amber, selectedTextColor = d.text, indicatorColor = d.well, unselectedIconColor = d.muted, unselectedTextColor = d.muted
-                    )
-                )
-                item("kaydet", t("Kaydet", "Record"), Icons.Rounded.Mic)
-                item("kayitlar", t("Kayıtlar", "Library"), Icons.Rounded.LibraryMusic)
-                item("ayarlar", t("Ayarlar", "Settings"), Icons.Rounded.Tune)
-            }
-        }
-    ) { pad ->
+    Scaffold(containerColor = d.bg, snackbarHost = { SnackbarHost(snack) }, contentWindowInsets = WindowInsets(0)) { pad ->
         AnimatedContent(
-            if (open != null) "oynat" else tab, Modifier.padding(pad).consumeWindowInsets(pad),
-            transitionSpec = { (fadeIn() + slideInVertically { it / 24 }) togetherWith fadeOut() }, label = "ekran"
+            if (open != null) "oynat" else page, Modifier.padding(pad),
+            transitionSpec = { (fadeIn() + slideInVertically { it / 28 }) togetherWith fadeOut() }, label = "ekran"
         ) { s ->
             when (s) {
-                "kaydet" -> RecordScreen(app, rec, onRecord)
-                "kayitlar" -> LibraryScreen(app, recs) { openId = it }
-                "ayarlar" -> SettingsScreen(app, rec.status == Status.IDLE)
+                "ana" -> HomeScreen(app, rec, recs, onRecord, { page = it }, { openId = it })
+                "kayitlar" -> Column(Modifier.fillMaxSize().safeDrawingPadding()) { Header(t("Kayıtlar", "Recordings"), ::back); LibraryScreen(app, recs) { openId = it } }
+                "ayarlar" -> Column(Modifier.fillMaxSize().safeDrawingPadding()) { Header(t("Ayarlar", "Settings"), ::back); SettingsScreen(app, rec.status == Status.IDLE) }
                 else -> {
                     // Çıkış geçişi sırasında kayıt null olabilir
                     var last by remember { mutableStateOf(open) }
                     if (open != null) last = open
-                    last?.let { PlayerScreen(app, it, rec.status != Status.IDLE) { app.player.close(); openId = -1L } }
+                    last?.let { PlayerScreen(app, it, ::back) }
                 }
             }
         }
     }
 }
 
-// ---------------------------------------------------------------- Kaydet
+@Composable
+private fun Header(title: String, onBack: () -> Unit, sub: String? = null, end: @Composable () -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically
+) {
+    GlassButton(Icons.AutoMirrored.Rounded.ArrowBack, t("Geri", "Back"), onBack, size = 48.dp)
+    Column(Modifier.weight(1f)) {
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = LocalSkin.current.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = LocalSkin.current.muted)
+    }
+    end()
+}
+
+// ---------------------------------------------------------------- Ana ekran ve kayıt
 
 @Composable
-fun RecordScreen(app: App, rec: RecState, onRecord: () -> Unit) {
-    val d = LocalDeck.current
+fun HomeScreen(app: App, rec: RecState, recs: List<Recording>, onRecord: () -> Unit, go: (String) -> Unit, onOpen: (Long) -> Unit) {
+    val d = LocalSkin.current
     val ctx = LocalContext.current
     val mode by app.prefs.mode.collectAsStateWithLifecycle()
     val skip by app.prefs.skipAlways.collectAsStateWithLifecycle()
     val idle = rec.status == Status.IDLE
     val live = rec.status == Status.RECORDING
-    val win = LocalWindowInfo.current.containerSize
-    val wide = win.width > win.height
+    val level = if (live && !rec.micTaken) ((rec.levelDb + 52f) / 42f).coerceIn(0f, 1f) else 0f
 
-    val meter = @Composable { m: Modifier -> VuMeter(if (live) rec.levelDb else SILENT_DB, rec.clipping && live, live, m) }
-    val readout = @Composable {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(formatTime(rec.elapsedMs), style = TimeStyle, fontSize = 76.sp, lineHeight = 80.sp, color = if (idle) d.muted else d.text)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth > maxHeight
+        val free = maxHeight - WindowInsets.safeDrawing.asPaddingValues().let { it.calculateTopPadding() + it.calculateBottomPadding() }
+        val shown = recs.filter { it.trashedAt == 0L }.take(((free - 470.dp) / 68.dp).toInt().coerceIn(0, 3))
+
+        val controls = @Composable { m: Modifier ->
+            Row(m.fillMaxWidth().padding(horizontal = 36.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                if (idle || rec.status == Status.SAVING) {
+                    GlassButton(Icons.Rounded.FolderOpen, t("Tüm kayıtlar", "All recordings"), { go("kayitlar") }, enabled = idle)
+                    RecordButton(Icons.Rounded.Mic, t("Kayda başla", "Start recording"), onRecord, enabled = idle)
+                    GlassButton(Icons.Rounded.Tune, t("Ayarlar", "Settings"), { go("ayarlar") }, enabled = idle)
+                } else {
+                    Named(t("İşaretle", "Mark")) { GlassButton(Icons.Rounded.Flag, t("İşaretle", "Mark"), { Recorder.send(ctx, "mark") }, size = 64.dp, enabled = live) }
+                    RecordButton(
+                        if (live) Icons.Rounded.Pause else Icons.Rounded.Mic, if (live) t("Duraklat", "Pause") else t("Devam et", "Resume"),
+                        { Recorder.send(ctx, if (live) "pause" else "resume") }, size = 104.dp
+                    )
+                    Named(t("Bitir", "Finish")) { GlassButton(Icons.Rounded.Check, t("Bitir ve sakla", "Finish and save"), { Recorder.send(ctx, "stop") }, size = 64.dp) }
+                }
+            }
+        }
+        val modes = @Composable {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), Arrangement.spacedBy(2.dp)) {
+                Mode.entries.forEach { m ->
+                    Box(
+                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).then(if (m == mode) Modifier.border(1.5.dp, d.accent, RoundedCornerShape(24.dp)) else Modifier)
+                            .selectable(m == mode, role = Role.RadioButton) { app.prefs.setMode(m) }.padding(horizontal = 16.dp), Alignment.Center
+                    ) { Text(m.label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight(if (m == mode) 600 else 500), color = if (m == mode) d.text else d.muted) }
+                }
+            }
+        }
+        val status = @Composable {
             val (line, warn) = when {
                 rec.status == Status.SAVING -> t("Kayıt saklanıyor…", "Saving…") to false
                 rec.status == Status.PAUSED -> t("Duraklatıldı", "Paused") to false
@@ -149,70 +184,108 @@ fun RecordScreen(app: App, rec: RecState, onRecord: () -> Unit) {
                 live && rec.clipping -> t("Ses patlıyor, telefonu biraz uzaklaştırın", "Too loud, move the phone back a little") to true
                 live && rec.tooQuiet -> t("Ses çok kısık, telefonu yaklaştırın", "Too quiet, move the phone closer") to true
                 live && rec.skipping -> t("Sessizlik atlanıyor", "Skipping silence") to false
-                live -> t("${rec.mode.label} kaydı sürüyor", "Recording: ${rec.mode.label}") to false
-                else -> t("Yaklaşık ${remaining(ctx, mode)} saatlik yer var", "Room for about ${remaining(ctx, mode)} hours") to false
+                else -> t("Ses seviyesi iyi", "Level is good") to false
             }
-            Text(line, Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium, color = if (warn) d.amber else d.muted, textAlign = TextAlign.Center, minLines = 1)
+            val lvl by animateFloatAsState(if (live) ((rec.levelDb + 60f) / 60f).coerceIn(0f, 1f) else 0f, label = "seviye")
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                    Text(line, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = if (warn) d.accent else d.muted)
+                    if (live) Text("${rec.levelDb.toInt()} dB", style = Tnum, fontSize = 14.sp, color = d.muted)
+                }
+                Box(Modifier.padding(top = 9.dp).fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(d.line).drawBehind {
+                    drawRoundRect(Brush.horizontalGradient(d.ramp), size = size.copy(width = size.width * lvl), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
+                })
+                if (rec.markers.isNotEmpty()) Text(
+                    t("${rec.markers.size} işaret, son: ${formatTime(rec.markers.last().ms)}", "${rec.markers.size} marker(s), last: ${formatTime(rec.markers.last().ms)}"),
+                    Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodyMedium, color = d.text
+                )
+            }
         }
-    }
-    val lower = @Composable {
-        if (idle) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Mode.entries.forEach { m -> Pill(m.label, m == mode) { app.prefs.setMode(m) } }
+        val clock = @Composable {
+            val txt = formatTime(rec.elapsedMs)
+            Clock(txt, if (txt.length > 5) 58.sp else 82.sp, d.text)
+        }
+        val recTop = @Composable {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (live) d.red else d.muted))
+                    Text(if (live) t("Kaydediyor", "Recording") else if (rec.status == Status.PAUSED) t("Duraklatıldı", "Paused") else t("Saklanıyor", "Saving"), Modifier.padding(start = 9.dp), style = MaterialTheme.typography.titleSmall, color = d.text)
+                }
+                Text(rec.mode.label, style = MaterialTheme.typography.titleSmall, color = d.muted)
             }
+        }
+        val title = @Composable {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
+                Text("Voxtape", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, color = d.text)
+                Text(t("Yaklaşık ${remaining(ctx, mode)} saatlik yer var", "Room for about ${remaining(ctx, mode)} hours"), style = MaterialTheme.typography.bodySmall, color = d.muted)
+            }
+        }
+        val info = @Composable {
             Text(
                 mode.info + if (skip && !mode.skipSilence) t(". Sessizlik atlanır", ". Skips silence") else "",
-                Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyMedium, color = d.muted, textAlign = TextAlign.Center
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp), style = MaterialTheme.typography.bodySmall, color = d.muted
             )
-        } else LiveWave(rec.wave, live, rec.markers, rec.elapsedMs, Modifier.fillMaxWidth().height(104.dp))
-    }
-    val controls = @Composable {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-            if (idle || rec.status == Status.SAVING) DeckButton(Icons.Rounded.Mic, t("Kayda başla", "Start recording"), onRecord, size = 128.dp, red = true, enabled = idle)
-            else {
-                Labeled(t("İşaretle", "Mark")) { DeckButton(Icons.Rounded.Flag, t("İşaretle", "Mark"), { Recorder.send(ctx, "mark") }, enabled = live) }
-                Labeled(if (live) t("Duraklat", "Pause") else t("Devam et", "Resume")) {
-                    DeckButton(
-                        if (live) Icons.Rounded.Pause else Icons.Rounded.Mic, if (live) t("Duraklat", "Pause") else t("Devam et", "Resume"),
-                        { Recorder.send(ctx, if (live) "pause" else "resume") }, size = 104.dp, red = true
-                    )
-                }
-                Labeled(t("Bitir", "Finish")) { DeckButton(Icons.Rounded.Stop, t("Bitir ve sakla", "Finish and save"), { Recorder.send(ctx, "stop") }) }
-            }
         }
-    }
 
-    if (wide) Row(Modifier.fillMaxSize().padding(20.dp), Arrangement.spacedBy(24.dp), Alignment.CenterVertically) {
-        meter(Modifier.weight(1f).fillMaxHeight().heightIn(max = 260.dp))
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) { readout(); lower(); controls() }
-    } else BoxWithConstraints(Modifier.fillMaxSize()) {
-        Column(
-            Modifier.fillMaxWidth().heightIn(min = maxHeight).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp),
-            Arrangement.SpaceBetween
-        ) {
-            meter(Modifier.fillMaxWidth().aspectRatio(1.72f))
-            readout(); lower(); controls()
+        if (wide) Row(Modifier.fillMaxSize().safeDrawingPadding(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { if (idle) title() else recTop(); SilkWave(level, Modifier.fillMaxWidth().weight(1f)) }
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
+                if (idle) { modes(); info() } else { clock(); status() }
+                controls(Modifier.padding(vertical = 14.dp))
+            }
+        } else if (idle) Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+            title()
+            SilkWave(level, Modifier.fillMaxWidth().weight(1f).heightIn(min = 90.dp))
+            modes(); info()
+            Column(
+                Modifier.fillMaxWidth().padding(top = 8.dp)
+                    .then(if (d.dark) Modifier else Modifier.shadow(22.dp, RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp), ambientColor = d.shade, spotColor = d.shade))
+                    .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)).background(Brush.verticalGradient(listOf(d.sheetTop, d.sheet)))
+                    .drawBehind { drawLine(Brush.horizontalGradient(listOf(Color.Transparent, d.edge, Color.Transparent)), Offset(0f, .5.dp.toPx()), Offset(size.width, .5.dp.toPx()), 1.dp.toPx()) }
+                    .navigationBarsPadding().padding(top = 18.dp, bottom = 18.dp)
+            ) {
+                if (shown.isNotEmpty()) {
+                    Text(t("Son kayıtlar", "Recent"), Modifier.padding(horizontal = 24.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = d.text)
+                    shown.forEachIndexed { i, r ->
+                        Row(Modifier.fillMaxWidth().clickable(onClickLabel = t("Aç", "Open")) { onOpen(r.id) }.padding(horizontal = 24.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(r.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = d.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(preview(r) ?: dateOf(r), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = d.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            Text(formatTime(r.durationMs), Modifier.padding(start = 14.dp), style = Tnum, fontSize = 15.sp, color = d.text)
+                        }
+                        if (i < shown.lastIndex) HorizontalDivider(Modifier.padding(horizontal = 24.dp), color = d.line)
+                    }
+                }
+                controls(Modifier.padding(top = 12.dp))
+            }
+        } else Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            recTop(); clock()
+            SilkWave(level, Modifier.fillMaxWidth().weight(1f))
+            Box(Modifier.heightIn(min = 96.dp)) { status() }
+            controls(Modifier.padding(top = 20.dp, bottom = 30.dp))
         }
     }
 }
 
+private fun preview(r: Recording) = (r.tr ?: r.en)?.lines?.firstOrNull()?.label
+private fun dateOf(r: Recording) = SimpleDateFormat(t("d MMMM, HH.mm", "d MMMM, HH:mm"), Lang.locale).format(Date(r.created))
 private fun remaining(c: Context, m: Mode) = (c.filesDir.usableSpace / 2 / (m.bitrate / 8) / 3600).coerceAtLeast(0)
 
 @Composable
-private fun Labeled(t: String, content: @Composable () -> Unit) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
-    content()
-    Text(t, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = LocalDeck.current.muted)
+private fun Named(label: String, button: @Composable () -> Unit) = Column(Modifier.widthIn(min = 72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Spacer(Modifier.height(26.dp)) // yazının yüksekliği kadar: düğmeler ortadakiyle aynı hizada kalır
+    button()
+    Text(label, Modifier.padding(top = 6.dp).height(20.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.bodySmall, color = LocalSkin.current.muted)
 }
 
 @Composable
-private fun Pill(t: String, on: Boolean, onClick: () -> Unit) {
-    val d = LocalDeck.current
+private fun Pill(name: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val d = LocalSkin.current
     Box(
-        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-            .background(if (on) d.amber else d.panel)
-            .selectable(on, role = Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp),
-        Alignment.Center
-    ) { Text(t, style = MaterialTheme.typography.labelLarge, color = if (on) MaterialTheme.colorScheme.onPrimary else d.text) }
+        modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(23.dp)).background(if (on) d.on else d.panel).border(1.dp, if (on) Color.Transparent else d.line, RoundedCornerShape(23.dp))
+            .selectable(on, role = Role.RadioButton, onClick = onClick).padding(horizontal = 17.dp), Alignment.Center
+    ) { Text(name, style = MaterialTheme.typography.labelLarge, color = if (on) d.onText else d.text) }
 }
 
 // ---------------------------------------------------------------- Kayıtlar
@@ -223,7 +296,7 @@ private const val TRASH = "\u0000cop"
 
 @Composable
 fun LibraryScreen(app: App, recs: List<Recording>, onOpen: (Long) -> Unit) {
-    val d = LocalDeck.current
+    val d = LocalSkin.current
     val folders by app.store.folders.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(ALL) }
     var q by rememberSaveable { mutableStateOf("") }
@@ -233,13 +306,14 @@ fun LibraryScreen(app: App, recs: List<Recording>, onOpen: (Long) -> Unit) {
     val needle = q.trim().lowercase(TR)
     val list = recs.filter { r ->
         (if (filter == TRASH) r.trashedAt > 0 else r.trashedAt == 0L && (filter == ALL || (filter == FAV && r.favorite) || r.folder == filter)) &&
-            (needle.isEmpty() || r.title.lowercase(TR).contains(needle) || r.markers.any { it.label.lowercase(TR).contains(needle) })
+            (needle.isEmpty() || r.title.lowercase(TR).contains(needle) || r.markers.any { it.label.lowercase(TR).contains(needle) } ||
+                listOfNotNull(r.tr, r.en).any { x -> x.lines.any { it.label.lowercase(TR).contains(needle) } })
     }
 
     Column(Modifier.fillMaxSize()) {
         OutlinedTextField(
             q, { q = it }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp), singleLine = true,
-            placeholder = { Text(t("Kayıt veya işaret ara", "Search recordings or markers")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            placeholder = { Text(t("Ad veya söz ara", "Search names or speech")) }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
             trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Rounded.Close, t("Aramayı temizle", "Clear search")) } },
             shape = RoundedCornerShape(14.dp), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         )
@@ -277,7 +351,7 @@ fun LibraryScreen(app: App, recs: List<Recording>, onOpen: (Long) -> Unit) {
 
 @Composable
 private fun RecordingRow(app: App, r: Recording, folders: List<String>, modifier: Modifier, onOpen: () -> Unit) {
-    val d = LocalDeck.current
+    val d = LocalSkin.current
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(d.panel)
             .clickable(enabled = r.trashedAt == 0L, onClickLabel = t("Aç", "Open"), onClick = onOpen).padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
@@ -285,7 +359,7 @@ private fun RecordingRow(app: App, r: Recording, folders: List<String>, modifier
     ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (r.favorite) Icon(Icons.Rounded.Star, t("Yıldızlı", "Starred"), Modifier.padding(end = 4.dp).size(18.dp), tint = d.amber)
+                if (r.favorite) Icon(Icons.Rounded.Star, t("Yıldızlı", "Starred"), Modifier.padding(end = 4.dp).size(18.dp), tint = d.accent)
                 Text(r.title, style = MaterialTheme.typography.titleMedium, color = d.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             val extra = buildList {
@@ -294,9 +368,10 @@ private fun RecordingRow(app: App, r: Recording, folders: List<String>, modifier
                 if (r.markers.isNotEmpty()) add(t("${r.markers.size} işaret", "${r.markers.size} marker(s)"))
                 r.folder?.let(::add)
             }
+            preview(r)?.let { Text(it, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = d.text.copy(alpha = .8f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Text(extra.joinToString("  ·  "), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = d.muted)
         }
-        Text(formatTime(r.durationMs), Modifier.padding(start = 12.dp), style = TimeStyle, fontSize = 21.sp, color = d.text)
+        Text(formatTime(r.durationMs), Modifier.padding(start = 12.dp), style = Tnum, fontSize = 15.sp, color = d.text)
         RecordingMenu(app, r, folders)
     }
 }
@@ -308,7 +383,7 @@ private fun RecordingMenu(app: App, r: Recording, folders: List<String>, onTrash
     var dialog by remember { mutableStateOf("") }
     fun io(f: () -> Unit) { open = false; dialog = ""; app.scope.launch { f() } }
     Box {
-        IconButton({ open = true }) { Icon(Icons.Rounded.MoreVert, t("${r.title} için seçenekler", "Options for ${r.title}"), tint = LocalDeck.current.muted) }
+        IconButton({ open = true }) { Icon(Icons.Rounded.MoreVert, t("${r.title} için seçenekler", "Options for ${r.title}"), tint = LocalSkin.current.muted) }
         DropdownMenu(open, { open = false }) {
             @Composable fun item(t: String, i: ImageVector, f: () -> Unit) = DropdownMenuItem({ Text(t) }, f, leadingIcon = { Icon(i, null) })
             if (r.trashedAt > 0) {
@@ -363,55 +438,104 @@ private fun NameDialog(title: String, initial: String, ok: String, onClose: () -
         confirmButton = { TextButton(::done, enabled = name.isNotBlank()) { Text(ok) } }, dismissButton = { TextButton(onClose) { Text(t("Vazgeç", "Cancel")) } })
 }
 
-// ---------------------------------------------------------------- Oynatıcı
+// ---------------------------------------------------------------- Oynatıcı ve metin
 
 @Composable
-fun PlayerScreen(app: App, r: Recording, recording: Boolean, onBack: () -> Unit) {
-    val d = LocalDeck.current
+fun PlayerScreen(app: App, r: Recording, onBack: () -> Unit) {
+    val d = LocalSkin.current
     val p by app.player.state.collectAsStateWithLifecycle()
     val folders by app.store.folders.collectAsStateWithLifecycle()
+    val work by app.transcriber.work.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Marker?>(null) }
+    var tab by rememberSaveable(r.id) { mutableStateOf(if (r.tr == null && r.en != null) "en" else if (Lang.turkish || r.tr != null) "tr" else "en") }
+    val clip = LocalClipboardManager.current
     LaunchedEffect(r.id) { app.player.open(r) }
     val dur = p.durMs.coerceAtLeast(1)
+    val text = if (tab == "isaret") null else r.text(tab)
     fun saveMarks(m: List<Marker>) { app.scope.launch { app.store.setMarkers(r.id, m) } }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, t("Geri", "Back"), tint = d.text) }
-            Text(r.title, Modifier.weight(1f).padding(horizontal = 4.dp), style = MaterialTheme.typography.titleLarge, color = d.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            RecordingMenu(app, r, folders, onTrashed = onBack)
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+        Header(r.title, onBack, dateOf(r)) { RecordingMenu(app, r, folders, onTrashed = onBack) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+            Pill("Türkçe", tab == "tr", Modifier.weight(1f)) { tab = "tr" }
+            Pill("English", tab == "en", Modifier.weight(1f)) { tab = "en" }
+            Pill(t("İşaretler", "Markers"), tab == "isaret", Modifier.weight(1.15f)) { tab = "isaret" }
         }
-        SeekWave(r.peaks, p.posMs.toFloat() / dur, r.markers.map { it.ms.toFloat() / dur }, { app.player.seek((it * dur).toLong()) }, Modifier.fillMaxWidth().height(150.dp))
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
-            Text(formatTime(p.posMs), style = TimeStyle, fontSize = 44.sp, color = d.text)
-            Text(formatTime(p.durMs), Modifier.padding(bottom = 6.dp), style = TimeStyle, fontSize = 22.sp, color = d.muted)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val w = work?.takeIf { it.id == r.id && it.lang == tab }
+            if (tab == "isaret") LazyColumn(contentPadding = PaddingValues(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 20.dp)) {
+                item { TextButton({ saveMarks(r.markers + Marker(p.posMs, t("İşaret ${r.markers.size + 1}", "Marker ${r.markers.size + 1}"))) }, enabled = !p.error, contentPadding = PaddingValues(0.dp)) { Text(t("${formatTime(p.posMs)} anına işaret koy", "Add marker at ${formatTime(p.posMs)}")) } }
+                if (r.markers.isEmpty()) item { Text(t("Önemli anlara işaret koyun, sonra dokunup o ana dönün.", "Mark important moments, then tap to jump back."), style = MaterialTheme.typography.bodyMedium, color = d.muted) }
+                items(r.markers) { m ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { app.player.seek(m.ms) }.heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(formatTime(m.ms), Modifier.widthIn(min = 66.dp), style = Tnum, fontSize = 15.sp, color = d.accent)
+                        Text(m.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = d.text)
+                        IconButton({ editing = m }) { Icon(Icons.Rounded.Edit, t("${m.label} adını değiştir", "Rename ${m.label}"), tint = d.muted) }
+                        IconButton({ saveMarks(r.markers - m) }) { Icon(Icons.Rounded.Close, t("${m.label} işaretini kaldır", "Remove ${m.label}"), tint = d.muted) }
+                    }
+                }
+            } else if (text == null || text.lines.isEmpty()) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Text(
+                    if (w?.running == true) t("Yazıya dökülüyor, %${w.percent}", "Transcribing, ${w.percent}%") else if (text?.complete == true) t("Konuşma bulunamadı", "No speech found") else t("Bu kayıt henüz yazıya dökülmedi", "Not transcribed yet"),
+                    style = MaterialTheme.typography.titleMedium, color = d.text, textAlign = TextAlign.Center
+                )
+                Text(
+                    w?.message ?: t("Konuşma telefonunuzda yazıya dökülür, ses hiçbir yere gönderilmez. Kayıtta konuşulan dili seçin.", "Speech is turned into text on your phone; the audio is never sent anywhere. Choose the language spoken in the recording."),
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = if (w?.message != null) d.accent else d.muted, textAlign = TextAlign.Center
+                )
+                if (w?.running == true) OutlinedButton({ app.transcriber.cancel() }, Modifier.padding(top = 18.dp)) { Text(t("Durdur", "Stop")) }
+                else Button({ app.transcriber.start(r, tab) }, Modifier.padding(top = 18.dp).heightIn(min = 50.dp), enabled = !p.error) { Text(if (tab == "tr") t("Türkçe metne çevir", "Transcribe in Turkish") else t("İngilizce metne çevir", "Transcribe in English")) }
+            } else {
+                val now = text.lines.indexOfLast { it.ms <= p.posMs + 50 }
+                val ls = rememberLazyListState()
+                LaunchedEffect(now, p.playing) { if (p.playing && now >= 0) ls.animateScrollToItem(now, -120) }
+                LazyColumn(state = ls, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(text.lines) { i, l ->
+                        val on = i == now && p.posMs > 0
+                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = t("Buradan dinle", "Play from here")) { app.player.seek(l.ms); app.player.play() }) {
+                            Text(formatTime(l.ms), style = Tnum, fontSize = 14.sp, color = if (on) d.accent else d.muted)
+                            Text(l.label, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyLarge, fontSize = 17.sp, lineHeight = 27.sp, color = if (on || p.posMs == 0L) d.text else d.muted)
+                        }
+                    }
+                    item {
+                        Column(Modifier.padding(top = 4.dp)) {
+                            w?.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = d.accent) }
+                            if (w?.running == true) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(t("Yazıya dökülüyor, %${w.percent}", "Transcribing, ${w.percent}%"), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = d.muted)
+                                TextButton({ app.transcriber.cancel() }) { Text(t("Durdur", "Stop")) }
+                            } else Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                                if (!text.complete) Pill(t("Kaldığı yerden sürdür", "Continue"), true) { app.transcriber.start(r, tab) }
+                                Pill(t("Metni kopyala", "Copy text"), false) { clip.setText(AnnotatedString(text.lines.joinToString("\n") { it.label })) }
+                                if (text.complete) Pill(t("Yeniden çevir", "Transcribe again"), false) { app.transcriber.start(r, tab) }
+                            }
+                        }
+                    }
+                }
+            }
         }
-        val note = when {
-            p.error -> t("Bu kaydın dosyası bulunamadı. Dosya başka bir uygulamayla silinmiş veya taşınmış olabilir.", "This recording’s file was not found. Another app may have deleted or moved it.")
-            recording -> t("Kayıt sürerken dinleme kapalıdır.", "Playback is off while recording.")
-            else -> null
-        }
-        if (note != null) Text(note, Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = d.amber)
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
-            DeckButton(Icons.Rounded.Replay10, t("10 saniye geri", "Back 10 seconds"), { app.player.seek(p.posMs - 10_000) }, enabled = !p.error)
-            DeckButton(if (p.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (p.playing) t("Duraklat", "Pause") else t("Oynat", "Play"), app.player::toggle, size = 100.dp, enabled = !p.error && !recording)
-            DeckButton(Icons.Rounded.Forward10, t("10 saniye ileri", "Forward 10 seconds"), { app.player.seek(p.posMs + 10_000) }, enabled = !p.error)
-        }
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-            listOf(.75f, 1f, 1.25f, 1.5f, 2f).forEach { v -> Pill((if (v % 1f == 0f) "${v.toInt()}" else "$v".replace('.', if (Lang.turkish) ',' else '.')) + "x", p.speed == v) { app.player.speed(v) } }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(t("İşaretler", "Markers"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = d.text)
-            TextButton({ saveMarks(r.markers + Marker(p.posMs, t("İşaret ${r.markers.size + 1}", "Marker ${r.markers.size + 1}"))) }, enabled = !p.error) { Text(t("Buraya işaret koy", "Add marker here")) }
-        }
-        if (r.markers.isEmpty()) Text(t("Önemli anlara işaret koyun, sonra dokunup o ana dönün.", "Mark important moments, then tap to jump back."), style = MaterialTheme.typography.bodyMedium, color = d.muted)
-        LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(r.markers) { m ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { app.player.seek(m.ms) }.heightIn(min = 52.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatTime(m.ms), Modifier.width(72.dp), style = TimeStyle, fontSize = 20.sp, color = d.amber)
-                    Text(m.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = d.text)
-                    IconButton({ editing = m }) { Icon(Icons.Rounded.Edit, t("${m.label} adını değiştir", "Rename ${m.label}"), tint = d.muted) }
-                    IconButton({ saveMarks(r.markers - m) }) { Icon(Icons.Rounded.Close, t("${m.label} işaretini kaldır", "Remove ${m.label}"), tint = d.muted) }
+        Column(
+            Modifier.fillMaxWidth().then(if (d.dark) Modifier else Modifier.shadow(20.dp, RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp), ambientColor = d.shade, spotColor = d.shade))
+                .clip(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)).background(Brush.verticalGradient(listOf(d.sheetTop, d.sheet))).navigationBarsPadding().padding(horizontal = 22.dp, vertical = 20.dp)
+        ) {
+            if (p.error) Text(t("Bu kaydın dosyası bulunamadı. Dosya başka bir uygulamayla silinmiş veya taşınmış olabilir.", "This recording’s file was not found. Another app may have deleted or moved it."), Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodyMedium, color = d.accent)
+            SeekWave(r.peaks, p.posMs.toFloat() / dur, r.markers.map { it.ms.toFloat() / dur }, { app.player.seek((it * dur).toLong()) }, Modifier.fillMaxWidth().height(64.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), Arrangement.SpaceBetween) {
+                Text(formatTime(p.posMs), style = Tnum, fontSize = 15.sp, color = d.text)
+                Text(formatTime(p.durMs), style = Tnum, fontSize = 15.sp, color = d.muted)
+            }
+            Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                var menu by remember { mutableStateOf(false) }
+                GlassButton(Icons.Rounded.Replay10, t("10 saniye geri", "Back 10 seconds"), { app.player.seek(p.posMs - 10_000) }, enabled = !p.error)
+                Box(
+                    Modifier.size(78.dp).clip(CircleShape).background(d.on).clickable(enabled = !p.error, role = Role.Button, onClick = app.player::toggle), Alignment.Center
+                ) { Icon(if (p.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (p.playing) t("Duraklat", "Pause") else t("Oynat", "Play"), Modifier.size(36.dp), tint = d.onText) }
+                GlassButton(Icons.Rounded.Forward10, t("10 saniye ileri", "Forward 10 seconds"), { app.player.seek(p.posMs + 10_000) }, enabled = !p.error)
+                Box {
+                    fun name(v: Float) = (if (v % 1f == 0f) "${v.toInt()}" else "$v".replace('.', if (Lang.turkish) ',' else '.')) + "x"
+                    Box(Modifier.size(56.dp).clip(CircleShape).background(d.panel).border(1.dp, d.line, CircleShape).clickable(role = Role.Button, onClickLabel = t("Dinleme hızı", "Playback speed")) { menu = true }, Alignment.Center) {
+                        Text(name(p.speed), style = MaterialTheme.typography.labelLarge, color = d.text)
+                    }
+                    DropdownMenu(menu, { menu = false }) { listOf(.75f, 1f, 1.25f, 1.5f, 2f).forEach { v -> DropdownMenuItem({ Text(name(v)) }, { app.player.speed(v); menu = false }) } }
                 }
             }
         }
@@ -424,7 +548,7 @@ fun PlayerScreen(app: App, r: Recording, recording: Boolean, onBack: () -> Unit)
 @SuppressLint("BatteryLife")
 @Composable
 fun SettingsScreen(app: App, idle: Boolean) {
-    val d = LocalDeck.current
+    val d = LocalSkin.current
     val ctx = LocalContext.current
     val theme by app.prefs.theme.collectAsStateWithLifecycle()
     val keep by app.prefs.keepScreen.collectAsStateWithLifecycle()
@@ -434,12 +558,12 @@ fun SettingsScreen(app: App, idle: Boolean) {
     var free by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(ctx.packageName)) }
     LifecycleResumeEffect(Unit) { free = pm.isIgnoringBatteryOptimizations(ctx.packageName); onPauseOrDispose { } }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 24.dp), Arrangement.spacedBy(12.dp)) {
         Panel(t("Güncelleme", "Updates")) {
             Text(t("Yüklü sürüm ${BuildConfig.VERSION_NAME}", "Installed version ${BuildConfig.VERSION_NAME}"), style = MaterialTheme.typography.bodyLarge, color = d.text)
             when (val u = upd) {
                 is UpdateState.Available -> {
-                    Text(t("Yeni sürüm hazır: ${u.version}", "New version available: ${u.version}"), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleSmall, color = d.amber)
+                    Text(t("Yeni sürüm hazır: ${u.version}", "New version available: ${u.version}"), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleSmall, color = d.accent)
                     if (u.notes.isNotBlank()) Text(u.notes.trim(), style = MaterialTheme.typography.bodyMedium, color = d.muted)
                     Button({ app.scope.launch { app.updater.download(u) } }, Modifier.padding(top = 8.dp)) { Text(t("İndir", "Download")) }
                 }
@@ -477,19 +601,19 @@ fun SettingsScreen(app: App, idle: Boolean) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(true to "Türkçe", false to "English").forEach { (tr, name) ->
                     Box(
-                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (Lang.turkish == tr) d.amber else d.well)
+                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (Lang.turkish == tr) d.on else d.bg)
                             .selectable(Lang.turkish == tr, role = Role.RadioButton) { app.prefs.setTurkish(tr) }.padding(horizontal = 16.dp), Alignment.Center
-                    ) { Text(name, style = MaterialTheme.typography.labelLarge, color = if (Lang.turkish == tr) MaterialTheme.colorScheme.onPrimary else d.text) }
+                    ) { Text(name, style = MaterialTheme.typography.labelLarge, color = if (Lang.turkish == tr) d.onText else d.text) }
                 }
             }
         }
         Panel(t("Görünüm", "Appearance")) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                listOf("koyu" to t("Grafit", "Graphite"), "acik" to t("Alüminyum", "Aluminium"), "sistem" to t("Telefona uy", "Match phone")).forEach { (k, name) ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("koyu" to t("Gece mavisi", "Midnight blue"), "acik" to t("İnci beyazı", "Pearl white"), "kirmizi" to t("Siyah ve kırmızı", "Black and red"), "sistem" to t("Telefona uy", "Match phone")).forEach { (k, name) ->
                     Box(
-                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (theme == k) d.amber else d.well)
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(if (theme == k) d.on else d.bg)
                             .selectable(theme == k, role = Role.RadioButton) { app.prefs.setTheme(k) }.padding(horizontal = 16.dp), Alignment.Center
-                    ) { Text(name, style = MaterialTheme.typography.labelLarge, color = if (theme == k) MaterialTheme.colorScheme.onPrimary else d.text) }
+                    ) { Text(name, style = MaterialTheme.typography.labelLarge, color = if (theme == k) d.onText else d.text) }
                 }
             }
         }
@@ -504,9 +628,9 @@ fun SettingsScreen(app: App, idle: Boolean) {
 
 @Composable
 private fun Panel(title: String, content: @Composable ColumnScope.() -> Unit) = Column(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LocalDeck.current.panel).padding(16.dp)
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LocalSkin.current.panel).padding(16.dp)
 ) {
-    Text(title, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.titleMedium, color = LocalDeck.current.text)
+    Text(title, Modifier.padding(bottom = 8.dp), style = MaterialTheme.typography.titleMedium, color = LocalSkin.current.text)
     content()
 }
 
@@ -515,8 +639,8 @@ private fun Toggle(t: String, info: String, on: Boolean, set: (Boolean) -> Unit)
     Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = set).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically
 ) {
     Column(Modifier.weight(1f).padding(end = 12.dp)) {
-        Text(t, style = MaterialTheme.typography.bodyLarge, color = LocalDeck.current.text)
-        Text(info, style = MaterialTheme.typography.bodySmall, color = LocalDeck.current.muted)
+        Text(t, style = MaterialTheme.typography.bodyLarge, color = LocalSkin.current.text)
+        Text(info, style = MaterialTheme.typography.bodySmall, color = LocalSkin.current.muted)
     }
     Switch(on, null)
 }

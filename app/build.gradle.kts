@@ -19,8 +19,8 @@ android {
         applicationId = "tr.com.onurgorgulu.voxtape"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         buildConfigField("String", "UPDATE_URL", "\"https://raw.githubusercontent.com/10UR66/voxtape/main/ota/\"")
     }
     signingConfigs {

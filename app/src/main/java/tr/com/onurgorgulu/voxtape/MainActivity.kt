@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
             val keep by app.prefs.keepScreen.collectAsStateWithLifecycle()
             val rec by Recorder.state.collectAsStateWithLifecycle()
             AppTheme(theme) {
-                val dark = LocalDeck.current.dark
+                val dark = LocalSkin.current.dark
                 LaunchedEffect(dark) {
                     val s = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                     enableEdgeToEdge(s, s)
@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         app.player.pause()
+        app.transcriber.cancel()
         val m = app.prefs.mode.value
         Recorder.start(this, m, m.skipSilence || app.prefs.skipAlways.value)
     }

@@ -29,10 +29,11 @@ class App : Application() {
     lateinit var prefs: Prefs
     lateinit var player: Player
     lateinit var updater: Updater
+    lateinit var transcriber: Transcriber
 
     override fun onCreate() {
         super.onCreate()
-        prefs = Prefs(this); store = Store(this); player = Player(this); updater = Updater(this)
+        prefs = Prefs(this); store = Store(this); player = Player(this); updater = Updater(this); transcriber = Transcriber(this)
         // Liste, yeni bir kayıt başlayamadan alınır; böylece süren kayda dokunulmaz
         val left = store.leftovers()
         scope.launch {
